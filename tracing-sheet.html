@@ -13,7 +13,8 @@
     #layout { flex: 1; min-height: 0; display: flex; }
     #sidebar { width: 320px; flex: none; overflow-y: auto; background: #fffaf6; }
     #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-    #toolbar { background: #fffaf6; }
+    #toolbar, #bar { background: #fffaf6; }
+    #bar > div { flex: 1 1 14rem; }
     #stage { flex: 1; min-height: 0; overflow: auto; padding: 20px; background: #e0e0e0; display: flex; position: relative; }
     #stage.drop { background: #f7e6d3; }
     #paper { margin: auto; flex: none; background: #fff; box-shadow: 0 0 10px rgba(0,0,0,.2); touch-action: none; display: block; }
@@ -44,11 +45,12 @@
 
   <div id="layout">
     <div id="sidebar" class="border-end p-3">
-      <label for="file" class="form-label fw-semibold">Photo</label>
-      <input type="file" id="file" accept="image/*" class="form-control">
+      <h2 class="h6">1. Photo</h2>
+      <input type="file" id="file" accept="image/*" class="form-control" aria-label="Photo">
       <div class="form-text">Your photo stays in this browser. Nothing is uploaded.</div>
       <hr>
 
+      <h2 class="h6">2. Crop</h2>
       <div class="row g-2">
         <div class="col-7">
           <label for="size" class="form-label">Painting size</label>
@@ -74,56 +76,59 @@
         <div class="col-6"><label for="cw" class="form-label">Width (mm)</label><input id="cw" type="number" min="60" max="2000" value="300" class="form-control"></div>
         <div class="col-6"><label for="ch" class="form-label">Height (mm)</label><input id="ch" type="number" min="60" max="2000" value="300" class="form-control"></div>
       </div>
+      <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" role="switch" id="to-faces" disabled><label class="form-check-label" for="to-faces">Zoom to faces</label></div>
+      <div id="face-note" class="form-text mt-0">Finding faces downloads about 6 MB the first time.</div>
+      <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" role="switch" id="cut" disabled><label class="form-check-label" for="cut">Remove background</label></div>
+      <div id="cut-note" class="form-text mt-0"></div>
       <label for="zoom" class="form-label mt-3">Photo zoom</label>
       <input id="zoom" type="range" min="0" max="100" step="any" value="0" class="form-range">
-      <button id="frame-faces" type="button" class="btn btn-sm btn-outline-secondary w-100" hidden>Zoom to faces</button>
-      <div id="advice" class="small mt-3" aria-live="polite"></div>
-      <hr>
+      <div id="advice" class="small mt-2" aria-live="polite"></div>
 
-      <label for="printer" class="form-label">Paper in your printer</label>
-      <select id="printer" class="form-select">
-        <option value="210x297" selected>A4</option>
-        <option value="297x420">A3</option>
-        <option value="same">Same as the painting</option>
-      </select>
-      <div id="print-note" class="form-text"></div>
-      <hr>
+      <div data-ready hidden>
+        <hr>
+        <h2 class="h6">3. Lines and tones</h2>
+        <label for="detail" class="form-label">Automatic lines</label>
+        <input id="detail" type="range" min="0" max="10" value="5" class="form-range">
+        <div class="d-flex justify-content-between form-text mt-0"><span>None</span><span>Many</span></div>
+        <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="use-faces" checked><label class="form-check-label" for="use-faces">Face lines and shadow edge</label></div>
+        <label for="levels" class="form-label mt-3">Number of tones</label>
+        <select id="levels" class="form-select">
+          <option>3</option><option selected>4</option><option>5</option>
+        </select>
+        <label for="simplify" class="form-label mt-3">Tone shapes</label>
+        <input id="simplify" type="range" min="1" max="10" value="4" class="form-range">
+        <div class="d-flex justify-content-between form-text mt-0"><span>Detailed</span><span>Simple</span></div>
+        <hr>
 
-      <label for="detail" class="form-label">Automatic lines</label>
-      <input id="detail" type="range" min="0" max="10" value="5" class="form-range">
-      <div class="d-flex justify-content-between form-text mt-0"><span>None</span><span>Many</span></div>
-      <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="use-faces" checked><label class="form-check-label" for="use-faces">Face lines and shadow edge</label></div>
-      <div id="face-note" class="form-text mt-0">Downloads about 6 MB the first time.</div>
-
-      <label for="levels" class="form-label mt-3">Number of tones</label>
-      <select id="levels" class="form-select">
-        <option>3</option><option selected>4</option><option>5</option>
-      </select>
-      <label for="simplify" class="form-label mt-3">Tone shapes</label>
-      <input id="simplify" type="range" min="1" max="10" value="4" class="form-range">
-      <div class="d-flex justify-content-between form-text mt-0"><span>Detailed</span><span>Simple</span></div>
-      <hr>
-
-      <div class="mb-2">Pages in the PDF</div>
-      <div class="form-check"><input class="form-check-input" type="checkbox" id="p2" checked><label class="form-check-label" for="p2">Tracing sheet, at painting size</label></div>
-      <div class="form-check"><input class="form-check-input" type="checkbox" id="p1" checked><label class="form-check-label" for="p1">Photo with lines, for reference</label></div>
-      <div class="form-check"><input class="form-check-input" type="checkbox" id="p3" checked><label class="form-check-label" for="p3">Tones, for reference</label></div>
-      <button id="download" type="button" class="btn btn-main w-100 mt-3" disabled>Download PDF</button>
-      <div id="message" class="small text-danger mt-2" role="alert"></div>
+        <h2 class="h6">4. PDF</h2>
+        <label for="printer" class="form-label">Paper in your printer</label>
+        <select id="printer" class="form-select">
+          <option value="210x297" selected>A4</option>
+          <option value="297x420">A3</option>
+          <option value="same">Same as the painting</option>
+        </select>
+        <div id="print-note" class="form-text"></div>
+        <div class="mt-3 mb-2">Pages in the PDF</div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="p2" checked><label class="form-check-label" for="p2">Tracing sheet, at painting size</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="p1" checked><label class="form-check-label" for="p1">Photo with lines, for reference</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="p3" checked><label class="form-check-label" for="p3">Tones, for reference</label></div>
+      </div>
     </div>
 
     <div id="main">
       <div id="toolbar" class="border-bottom p-2 d-flex flex-wrap gap-3 align-items-center">
-        <div class="btn-group btn-group-sm" role="group" aria-label="View">
+        <div class="btn-group btn-group-sm" role="group" aria-label="View" data-ready hidden>
           <button type="button" class="btn btn-outline-secondary btn-tool active" data-view="photo">Photo</button>
           <button type="button" class="btn btn-outline-secondary btn-tool" data-view="lines">Lines</button>
           <button type="button" class="btn btn-outline-secondary btn-tool" data-view="tones">Tones</button>
         </div>
         <div class="btn-group btn-group-sm" role="group" aria-label="Tool">
           <button type="button" class="btn btn-outline-secondary btn-tool active" data-tool="move">Move photo</button>
-          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="contour">Draw line</button>
-          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="shadow">Draw shadow edge</button>
-          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="erase">Eraser</button>
+          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="keep" hidden>Bring back</button>
+          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="drop" hidden>Cut away</button>
+          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="contour" data-ready hidden>Draw line</button>
+          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="shadow" data-ready hidden>Draw shadow edge</button>
+          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="erase" data-ready hidden>Eraser</button>
         </div>
         <div class="btn-group btn-group-sm">
           <button type="button" id="undo" class="btn btn-outline-secondary" title="Ctrl/Cmd+Z">Undo</button>
@@ -138,13 +143,17 @@
       <div id="stage">
         <div id="empty">
           <p class="h5">Choose a photo, or drop one here</p>
-          <p class="text-muted">You get a sheet to trace on a lightbox and a tone map to paint from.</p>
+          <p class="text-muted">Choose the crop first, then make the drawing. You get a sheet to trace on a lightbox and a tone map to paint from.</p>
           <label for="file" class="btn btn-main">Choose photo</label>
         </div>
         <canvas id="paper" hidden></canvas>
         <div id="busy" class="badge text-bg-dark" hidden>Working…</div>
       </div>
-      <div id="hint" class="small text-muted px-3 py-1 border-top" style="background:#fffaf6"></div>
+      <div id="bar" class="border-top px-3 py-2 d-flex flex-wrap gap-2 align-items-center justify-content-end">
+        <div class="me-auto small"><div id="hint" class="text-muted"></div><div id="message" class="text-danger" role="alert"></div></div>
+        <button id="make" type="button" class="btn btn-main" disabled>Make drawing</button>
+        <button id="download" type="button" class="btn btn-main" hidden>Download PDF</button>
+      </div>
     </div>
   </div>
 
@@ -160,6 +169,10 @@
   // so 7 mm at 55 mm and 4 mm at 35 mm.
   const FACE_GOOD = 55, FACE_LOOSE = 35;
   const SIZES = [["A5", 148, 210], ["A4", 210, 297], ["A3", 297, 420], ["A2", 420, 594]];
+  const PAD = 0.04;       // analyse a little more than the sheet shows, so small shifts need no new run
+  const GHOST = 0.18;     // how much of a removed background shows while choosing the crop
+  // MediaPipe selfie segmentation. From a downloaded copy of this page it comes from the website.
+  const CUTTER = (location.protocol === "file:" ? "https://mr-shovel.github.io/tekentool/" : "") + "models/selfie.json";
   const HUMAN = "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/";   // MediaPipe face mesh for the browser
   const $ = id => document.getElementById(id);
   const paper = $("paper"), stage = $("stage");
@@ -172,6 +185,10 @@
   let own = [];                         // drawn by hand: {type, pts}
   let erased = [];                      // eraser dabs {x, y, r}
   let draft = null;                     // line being drawn
+  let made = null;                      // {region, cut}: what the current drawing was made from
+  let cut = null;                       // {base, canvas, x, y, vw, vh, id}: the photo without background, as an alpha mask
+  let touch = [];                       // brush dabs on that mask {x, y, r, keep}
+  let outline = [];                     // edge of the mask, as lines
   let tones = null;                     // {canvas, x, y, w, h}: tone map and the part of the photo it covers
   let history = [];
   let view = "photo", tool = "move", viewZoom = 1, hover = null;
@@ -216,11 +233,13 @@
   }
 
   // A part of the photo scaled to `long` px: by default what is on the sheet, so zooming in gives more detail.
-  function onSheet() {
-    const f = frame(), k = scale(), x = Math.max(0, -tx / k), y = Math.max(0, -ty / k);
-    return { x, y, vw: Math.min(W - x, f.w / k), vh: Math.min(H - y, f.h / k) };
+  function onSheet(pad = 0) {
+    const f = frame(), k = scale(), m = pad * Math.max(f.w, f.h) / k;
+    const x = Math.max(0, -tx / k - m), y = Math.max(0, -ty / k - m);
+    return { x, y, vw: Math.min(W, (f.w - tx) / k + m) - x, vh: Math.min(H, (f.h - ty) / k + m) - y };
   }
-  function pixels(long, { x, y, vw, vh } = onSheet()) {
+  const near = (a, b, t) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.x + a.vw - b.x - b.vw), Math.abs(a.y + a.vh - b.y - b.vh)) < t * Math.max(b.vw, b.vh);
+  function pixels(long, { x, y, vw, vh } = onSheet(PAD)) {
     const z = Math.min(2, long / Math.max(vw, vh)), w = Math.max(16, Math.round(vw * z)), h = Math.max(16, Math.round(vh * z));
     const c = document.createElement("canvas"); c.width = w; c.height = h;
     const g = c.getContext("2d", { willReadFrequently: true });
@@ -296,6 +315,8 @@
         return a && b ? [(a[0] + 2 * q[0] + b[0]) / 4, (a[1] + 2 * q[1] + b[1]) / 4] : q;
       });
       if (closed) p.push(p[0]);
+      const xs = p.map(q => q[0]), ys = p.map(q => q[1]), span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      if (!closed && lengthOf(p) > 2.3 * span) continue;     // a scribble, so texture
       out.push({ type: "contour", pts: p });
     }
     return out;
@@ -304,11 +325,13 @@
   // Tone map: smooth, split the visible part in n tones with k-means, remove crumbs.
   function buildTones() {
     const n = +$("levels").value, s = +$("simplify").value, v = pixels(TONE_PX), { w, h } = v;
-    const [R, G, B] = v.planes, lum = R.map((r, i) => 0.299 * r + 0.587 * G[i] + 0.114 * B[i]);
+    const [R, G, B] = v.planes, use = usesCut() ? cutAlpha(v).map(a => a > 0.5 ? 1 : 0) : null;
+    let lum = R.map((r, i) => 0.299 * r + 0.587 * G[i] + 0.114 * B[i]);
+    if (use) lum = fillOut(lum, use, w, h, 12);          // keep a dark background from bleeding into the edge
     let g = guided(lum, w, h, 2 + s, 60 * s * s);
     g = boxBlur(boxBlur(g, w, h, Math.ceil(s / 2)), w, h, Math.ceil(s / 2));
     const hist = new Float64Array(256);
-    for (const t of g) hist[Math.min(255, Math.max(0, t)) | 0]++;
+    for (let i = 0; i < g.length; i++) if (!use || use[i]) hist[Math.min(255, Math.max(0, g[i])) | 0]++;
     let total = 0; for (const v of hist) total += v;
     let c = [];
     for (let j = 0, cum = 0, v = 0; j < n; j++) { while (v < 255 && cum + hist[v] < total * (j + 0.5) / n) cum += hist[v++]; c.push(v); }
@@ -317,14 +340,15 @@
       for (let v = 0; v < 256; v++) { let b = 0; for (let j = 1; j < n; j++) if (Math.abs(v - c[j]) < Math.abs(v - c[b])) b = j; sw[b] += hist[v]; sv[b] += hist[v] * v; }
       c = c.map((o, j) => sw[j] ? sv[j] / sw[j] : o).sort((a, b) => a - b);
     }
-    const cut = c.slice(1).map((v, j) => (v + c[j]) / 2), lab = new Uint8Array(w * h);
-    for (let i = 0; i < lab.length; i++) { let j = 0; while (j < n - 1 && g[i] > cut[j]) j++; lab[i] = j; }
+    const cuts = c.slice(1).map((v, j) => (v + c[j]) / 2), lab = new Uint8Array(w * h);
+    for (let i = 0; i < lab.length; i++) { let j = 0; while (j < n - 1 && g[i] > cuts[j]) j++; lab[i] = use && !use[i] ? n : j; }
     removeCrumbs(lab, w, h, 25 + s * s * 9);
 
     const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
     const ctx = canvas.getContext("2d"), im = ctx.createImageData(w, h);
     const px = new Uint32Array(im.data.buffer);
     const col = Array.from({ length: n }, (_, j) => { const v = Math.round(70 + 185 * j / (n - 1)); return (255 << 24) | (v << 16) | (v << 8) | v; });
+    col.push(0xffffffff);                                // removed background
     for (let i = 0; i < lab.length; i++) px[i] = col[lab[i]];
     ctx.putImageData(im, 0, 0);
     tones = { canvas, x: v.x, y: v.y, w: v.vw, h: v.vh };
@@ -334,7 +358,7 @@
     const seen = new Uint8Array(w * h), q = new Int32Array(w * h);
     for (let i = 0; i < lab.length; i++) {
       if (seen[i]) continue;
-      const v = lab[i], votes = [0, 0, 0, 0, 0]; let a = 0, b = 0;
+      const v = lab[i], votes = [0, 0, 0, 0, 0, 0]; let a = 0, b = 0;
       q[b++] = i; seen[i] = 1;
       while (a < b) {
         const p = q[a++], x = p % w;
@@ -346,6 +370,39 @@
       }
       if (b < minArea) { const t = votes.indexOf(Math.max(...votes)); if (votes[t]) for (let j = 0; j < b; j++) lab[q[j]] = t; }
     }
+  }
+
+  // Lines where `val` crosses `level` (marching squares), only where ok(i) holds.
+  function isoLines(val, w, n, level, ok = () => true) {
+    const next = new Map(), key = p => Math.round(p[0] * 64) + "," + Math.round(p[1] * 64);
+    const at = (x, y, u, v) => { const a = val[y * w + x], b = val[v * w + u], t = (level - a) / (b - a); return [x + (u - x) * t, y + (v - y) * t]; };
+    const link = (a, b) => { for (const [p, q] of [[a, b], [b, a]]) { const k = key(p); if (!next.has(k)) next.set(k, { p, to: [] }); next.get(k).to.push(key(q)); } };
+    for (let y = 0; y < n - 1; y++) for (let x = 0; x < w - 1; x++) {
+      const i = y * w + x; if (!ok(i) || !ok(i + 1) || !ok(i + w) || !ok(i + w + 1)) continue;
+      const b = [val[i] > level, val[i + 1] > level, val[i + w + 1] > level, val[i + w] > level], hit = [];
+      if (b[0] !== b[1]) hit.push(at(x, y, x + 1, y)); if (b[1] !== b[2]) hit.push(at(x + 1, y, x + 1, y + 1));
+      if (b[2] !== b[3]) hit.push(at(x, y + 1, x + 1, y + 1)); if (b[3] !== b[0]) hit.push(at(x, y, x, y + 1));
+      if (hit.length === 2) link(hit[0], hit[1]); else if (hit.length === 4) { link(hit[0], hit[1]); link(hit[2], hit[3]); }
+    }
+    const seen = new Set(), out = [];
+    const follow = k => { const pts = []; while (k && !seen.has(k)) { seen.add(k); const o = next.get(k); pts.push(o.p); k = o.to.find(t => !seen.has(t)); } return pts; };
+    for (const pass of [1, 2]) for (const [k, o] of next) if (!seen.has(k) && (pass === 2 || o.to.length === 1)) {
+      const p = follow(k); if (pass === 2 && p.length > 3) p.push(p[0]); out.push(p);
+    }
+    return out;
+  }
+  const lengthOf = p => { let l = 0; for (let i = 1; i < p.length; i++) l += dist(p[i - 1], p[i]); return l; };
+  function smooth(p, times) {
+    const closed = p.length > 3 && dist(p[0], p.at(-1)) < 1e-6;
+    for (let r = 0; r < times; r++) {
+      p = p.map((q, i) => { const a = p[i - 1] || (closed ? p.at(-2) : null), b = p[i + 1] || (closed ? p[1] : null); return a && b ? [(a[0] + 2 * q[0] + b[0]) / 4, (a[1] + 2 * q[1] + b[1]) / 4] : q; });
+    }
+    return p;
+  }
+  // Give the places outside `use` the value of what is around them.
+  function fillOut(val, use, w, h, r) {
+    const spread = a => boxBlur(boxBlur(a, w, h, r), w, h, r), v = spread(val.map((x, i) => x * use[i])), d = spread(Float32Array.from(use));
+    return val.map((x, i) => use[i] ? x : d[i] > 1e-3 ? v[i] / d[i] : 255);
   }
 
   // Smooth curve through the clicked points (Catmull-Rom).
@@ -483,7 +540,7 @@
       const q = face.near = 0.65 * h;
       const x = Math.max(0, face.x - q), y = Math.max(0, face.y - q);
       const region = { x, y, vw: Math.min(W - x, 2 * q), vh: Math.min(H - y, 2 * q) };
-      return { ...face, lines: findLines(8, region, 420).filter(l => l.pts.every(p => dist(p, [face.x, face.y]) < q)) };
+      return { ...face, lines: findLines(7, region, 360).filter(l => l.pts.every(p => dist(p, [face.x, face.y]) < q)) };
     }
     const line = (ids, type = "contour") => ({ type, pts: curve(ids.map(i => m[i])) }), lines = [line(MESH.jaw), line(MESH.nose)];
     MESH.brows.forEach(b => lines.push(line(b)));
@@ -545,23 +602,10 @@
       if (q > best) { best = q; cut = v + 0.5; gap = hi - lo; }
     }
     if (gap < 24) return [];                             // flat light: no clear shadow side
-    // Follow the cut value (marching squares), only where the face is.
-    const next = new Map(), key = p => Math.round(p[0] * 64) + "," + Math.round(p[1] * 64);
-    const at = (x, y, u, v) => { const a = soft[y * w + x], b = soft[v * w + u], t = (cut - a) / (b - a); return [x + (u - x) * t, y + (v - y) * t]; };
-    const link = (a, b) => { for (const [p, q] of [[a, b], [b, a]]) { const k = key(p); if (!next.has(k)) next.set(k, { p, to: [] }); next.get(k).to.push(key(q)); } };
-    for (let y = 0; y < n - 1; y++) for (let x = 0; x < w - 1; x++) {
-      if (!inside[y * w + x] || !inside[y * w + x + 1] || !inside[(y + 1) * w + x] || !inside[(y + 1) * w + x + 1]) continue;
-      const b = [soft[y * w + x] > cut, soft[y * w + x + 1] > cut, soft[(y + 1) * w + x + 1] > cut, soft[(y + 1) * w + x] > cut], hit = [];
-      if (b[0] !== b[1]) hit.push(at(x, y, x + 1, y)); if (b[1] !== b[2]) hit.push(at(x + 1, y, x + 1, y + 1));
-      if (b[2] !== b[3]) hit.push(at(x, y + 1, x + 1, y + 1)); if (b[3] !== b[0]) hit.push(at(x, y, x, y + 1));
-      if (hit.length === 2) link(hit[0], hit[1]); else if (hit.length === 4) { link(hit[0], hit[1]); link(hit[2], hit[3]); }
-    }
-    const seen = new Set(), found = [];
-    const follow = k => { const pts = []; while (k && !seen.has(k)) { seen.add(k); const o = next.get(k); pts.push(o.p); k = o.to.find(t => !seen.has(t)); } return pts; };
-    for (const pass of [1, 2]) for (const [k, o] of next) if (!seen.has(k) && (pass === 2 || o.to.length === 1)) {
-      let p = follow(k), len = 0; for (let i = 1; i < p.length; i++) len += dist(p[i - 1], p[i]);
-      if (len < 0.45 * 180) continue;
-      for (let r = 0; r < 16; r++) p = p.map((q, i) => i && i < p.length - 1 ? [(p[i - 1][0] + 2 * q[0] + p[i + 1][0]) / 4, (p[i - 1][1] + 2 * q[1] + p[i + 1][1]) / 4] : q);
+    const found = [];
+    for (let p of isoLines(soft, w, n, cut, i => inside[i])) {
+      const len = lengthOf(p); if (len < 0.45 * 180) continue;
+      p = smooth(p, 16);
       found.push({ len, type: "shadow", pts: p.filter((_, i) => i % 3 === 0 || i === p.length - 1).map(q => [x0 + q[0] / z, y0 + q[1] / z]) });
     }
     const longest = Math.max(0, ...found.map(l => l.len));
@@ -569,8 +613,9 @@
   }
 
   // Edge lines that double a face line go; what remains in a face are things like glasses.
-  function clearFaces(lines, list) {
+  function clearFaces(lines, list, all = true) {
     for (const f of list) {
+      if (!f.sure && !all) continue;
       if (!f.sure) { lines = applyEraser(lines, [{ x: f.x, y: f.y, r: f.near }]); continue; }                              // has its own finer edges
       const near = f.lines.filter(l => l.type === "contour").flatMap(l => l.pts.filter((_, i) => i % 3 === 0)).map(p => ({ x: p[0], y: p[1], r: f.h * 0.045 }));
       lines = applyEraser(lines, near).filter(l => {
@@ -583,20 +628,135 @@
   }
 
   async function updateFaces() {
-    if (!photo || !$("use-faces").checked) { combineLines(); showAdvice(); return redraw(); }
-    if (faces.length) { combineLines(); showAdvice(); return redraw(); }
     const src = photo; $("face-note").textContent = "Loading face detection…";
     try {
       const found = await findFaces();
       if (!found || photo !== src) return;
-      faces = found; combineLines();
-      const n = faces.length, odd = faces.filter(f => !f.sure).length;
+      faces = found; if (made) combineLines();
+      const n = faces.length, odd = faces.filter(f => !f.sure).length; $("to-faces").disabled = !n;
       $("face-note").textContent = !n ? "No face found. Draw the face lines yourself." : `${n} face${n > 1 ? "s" : ""} found.` + (odd ? ` ${odd === n ? "The angle is" : odd === 1 ? "One is at an angle that's" : odd + " are at an angle that's"} too difficult for exact eyes and mouth: check and finish those yourself.` : "");
     } catch (e) {
       console.error(e); if (photo === src) $("face-note").textContent = "Face detection didn't start in this browser. The rest works without it.";
     }
     showAdvice(); redraw();
   }
+
+  // ---------------------------------------------------------------- background
+  const usesCut = () => !!($("cut").checked && cut && covers(cut));
+  const covers = c => { const v = onSheet(); return v.x >= c.x - 1 && v.y >= c.y - 1 && v.x + v.vw <= c.x + c.vw + 1 && v.y + v.vh <= c.y + c.vh + 1 && near(c, onSheet(PAD), 0.08); };
+
+  let cutter = null;
+  // Runs on the crop, not on the whole photo: the closer the subject, the better the model does.
+  async function findCut() {
+    const h = await loadHuman(), tf = h.tf, src = photo, region = onSheet(PAD), v = pixels(900, region), { w, h: n, z } = v;
+    cutter = cutter || await tf.loadGraphModel(CUTTER);
+    const small = document.createElement("canvas"); small.width = small.height = 256;
+    const g = small.getContext("2d", { willReadFrequently: true });
+    // Chance that a pixel belongs to a person, averaged over the view and its mirror image, added with a weight.
+    const sum = new Float32Array(w * n), wt = new Float32Array(w * n);
+    const run = async (x, y, vw, vh, add) => {
+      const a = new Float32Array(65536);
+      for (const mirror of [false, true]) {
+        g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "#888"; g.fillRect(0, 0, 256, 256); g.imageSmoothingQuality = "high";
+        if (mirror) g.setTransform(-1, 0, 0, 1, 256, 0);
+        g.scale(256 / vw, 256 / vh); g.drawImage(photo, -x, -y, W, H);
+        const t = tf.tidy(() => cutter.execute(tf.expandDims(tf.div(tf.browser.fromPixels(small), 255), 0))), d = await t.data(); t.dispose();
+        for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) a[j * 256 + i] += d[j * 256 + (mirror ? 255 - i : i)] / 2;
+      }
+      const i0 = Math.max(0, Math.ceil((x - v.x) * z)), i1 = Math.min(w, Math.floor((x + vw - v.x) * z)), j0 = Math.max(0, Math.ceil((y - v.y) * z)), j1 = Math.min(n, Math.floor((y + vh - v.y) * z));
+      for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+        const u = Math.min(254.99, Math.max(0, ((i + 0.5) / z + v.x - x) / vw * 256 - 0.5)), q = Math.min(254.99, Math.max(0, ((j + 0.5) / z + v.y - y) / vh * 256 - 0.5));
+        const a0 = u | 0, b0 = q | 0, s = u - a0, t = q - b0, o = b0 * 256 + a0;
+        add(j * w + i, (a[o] * (1 - s) + a[o + 1] * s) * (1 - t) + (a[o + 256] * (1 - s) + a[o + 257] * s) * t, i / z + v.x, j / z + v.y);
+      }
+    };
+    const { x, y, vw, vh } = region;
+    await run(x, y, vw, vh, (i, a) => { sum[i] += 2 * a; wt[i] += 2; });
+    for (const b of [0, 0.28]) for (const a of [0, 0.28]) {
+      const wx = x + a * vw, wy = y + b * vh, ww = 0.72 * vw, wh = 0.72 * vh;
+      await run(wx, wy, ww, wh, (i, p, px, py) => {      // fade out towards the cut-off sides of a part view
+        const e = Math.min(a ? (px - wx) / ww : 1 - (px - wx) / ww, b ? (py - wy) / wh : 1 - (py - wy) / wh), q = Math.min(1, e / 0.2);
+        sum[i] += p * q; wt[i] += q;
+      });
+    }
+    const p = sum.map((a, i) => a / (wt[i] || 1));
+    for (const f of facesOnSheet()) {                    // a closer look at each head, for hats and hair
+      const side = 4 * f.h;
+      await run(f.x - side / 2, f.y - side / 2, side, side, (i, a, px, py) => { const d = dist([px, py], [f.x, f.y]) / f.r; if (d < 1.1) p[i] = Math.max(p[i], a * Math.min(1, (1.1 - d) / 0.2)); });
+    }
+    if (photo !== src || !near(region, onSheet(PAD), 0.001)) return null;
+
+    // Pull the edge to the edges in the photo (guided filter), then tidy up loose bits and holes.
+    const [R, G, B] = v.planes, I = R.map((q, i) => 0.299 * q + 0.587 * G[i] + 0.114 * B[i]), rad = 5, eps = 120;
+    const mul = (a, b) => a.map((q, i) => q * b[i]), mI = boxBlur(I, w, n, rad), mp = boxBlur(p, w, n, rad), cIp = boxBlur(mul(I, p), w, n, rad), cII = boxBlur(mul(I, I), w, n, rad);
+    const ka = I.map((_, i) => (cIp[i] - mI[i] * mp[i]) / (cII[i] - mI[i] * mI[i] + eps)), kb = mp.map((q, i) => q - ka[i] * mI[i]);
+    const A = boxBlur(ka, w, n, rad), Bm = boxBlur(kb, w, n, rad), alpha = I.map((q, i) => Math.min(1, Math.max(0, (A[i] * q + Bm[i] - 0.5) * 4 + 0.5)));
+    const lab = Uint8Array.from(alpha, a => a > 0.5 ? 1 : 0), size = lab.reduce((a, b) => a + b, 0);
+    if (size < 0.01 * w * n) return { ...region, empty: true };
+    removeCrumbs(lab, w, n, Math.max(200, 0.012 * size));
+
+    const base = document.createElement("canvas"); base.width = w; base.height = n;
+    const c = base.getContext("2d"), im = c.createImageData(w, n);
+    for (let i = 0; i < lab.length; i++) im.data[i * 4 + 3] = 255 * (lab[i] ? Math.max(0.51, alpha[i]) : Math.min(0.49, alpha[i]));
+    c.putImageData(im, 0, 0);
+    return { ...region, base };
+  }
+
+  let stamp = 0;                        // changes with every change of the mask
+  function applyTouch() {               // the found mask plus the brush
+    if (!cut) return;
+    const c = document.createElement("canvas"); c.width = cut.base.width; c.height = cut.base.height;
+    c.getContext("2d").drawImage(cut.base, 0, 0); cut.canvas = c; touch.forEach(dabOnCut); cut.id = ++stamp; cut.shown = null;
+  }
+  function dabOnCut(d) {
+    const c = cut.canvas.getContext("2d"), z = cut.canvas.width / cut.vw;
+    c.globalCompositeOperation = d.keep ? "source-over" : "destination-out"; c.fillStyle = "#000";
+    c.beginPath(); c.arc((d.x - cut.x) * z, (d.y - cut.y) * z, d.r * z, 0, 7); c.fill();
+  }
+  function cutPhoto(long) {             // the photo without background, transparent where it was removed
+    const z = Math.min(long / Math.max(cut.vw, cut.vh), 2), c = document.createElement("canvas"); c.width = Math.round(cut.vw * z); c.height = Math.round(cut.vh * z);
+    const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(photo, cut.x, cut.y, cut.vw, cut.vh, 0, 0, c.width, c.height);
+    g.globalCompositeOperation = "destination-in"; g.drawImage(cut.canvas, 0, 0, c.width, c.height);
+    return c;
+  }
+  function cutAlpha(v) {                // the mask on the pixel grid of v, 0 to 1
+    const c = document.createElement("canvas"); c.width = v.w; c.height = v.h;
+    const g = c.getContext("2d", { willReadFrequently: true }), s = v.w / v.vw, t = v.h / v.vh; g.imageSmoothingQuality = "high";
+    g.drawImage(cut.canvas, (cut.x - v.x) * s, (cut.y - v.y) * t, cut.vw * s, cut.vh * t);
+    const d = g.getImageData(0, 0, v.w, v.h).data; return Float32Array.from({ length: v.w * v.h }, (_, i) => d[i * 4 + 3] / 255);
+  }
+  // Outline of what stays, and a test whether a point lies well inside it.
+  function traceCut() {
+    const w = cut.canvas.width, h = cut.canvas.height, z = w / cut.vw, a = cutAlpha({ x: cut.x, y: cut.y, vw: cut.vw, vh: cut.vh, w, h });
+    const core = boxBlur(a.map(q => q > 0.5 ? 1 : 0), w, h, 4);
+    return {
+      lines: isoLines(boxBlur(a, w, h, 2), w, h, 0.5).filter(p => lengthOf(p) > 40)
+        .map(p => ({ type: "contour", pts: smooth(p, 10).filter((_, i, q) => i % 3 === 0 || i === q.length - 1).map(q => [cut.x + (q[0] + 0.5) / z, cut.y + (q[1] + 0.5) / z]) })),
+      inside: p => { const x = Math.floor((p[0] - cut.x) * z), y = Math.floor((p[1] - cut.y) * z); return x >= 0 && y >= 0 && x < w && y < h && core[y * w + x] > 0.97; }
+    };
+  }
+
+  // The models share one graphics context: one job at a time.
+  let jobs = Promise.resolve();
+  const queue = job => jobs = jobs.then(job, job);
+  function updateCut() {
+    if (!photo || !$("cut").checked || (cut && covers(cut))) { showStage(); return jobs; }
+    $("cut-note").textContent = "Removing the background…"; showStage();
+    return queue(async () => {
+      if (!photo || !$("cut").checked || (cut && covers(cut))) return;
+      try {
+        const found = await findCut();
+        if (!found) return updateCutSoon();                // the crop changed meanwhile
+        if (found.empty) { $("cut").checked = false; $("cut-note").textContent = "No person found in this crop, so the background stays."; return; }
+        cut = found; applyTouch();
+        $("cut-note").textContent = "Something missing or left over? Use Bring back and Cut away.";
+      } catch (e) {
+        console.error(e); $("cut").checked = false; $("cut-note").textContent = "Background removal didn't start in this browser. The rest works without it.";
+      } finally { showStage(); redraw(); }
+    });
+  }
+  let cutTimer = 0;
+  function updateCutSoon() { clearTimeout(cutTimer); cutTimer = setTimeout(updateCut, 350); }
 
   // ---------------------------------------------------------------- which size to paint, and how to print it
   const scaleFor = (w, h, zoom = +$("zoom").value) => Math.max((w - 2 * MARGIN) / W, (h - 2 * MARGIN) / H) * Math.pow(6, zoom / 100);
@@ -622,7 +782,7 @@
   function showAdvice() {
     const plan = printPlan(), n = plan.cols * plan.rows, on = plan.same ? "the same size" : $("printer").selectedOptions[0].text;
     $("print-note").textContent = (n > 1 ? `Your ${sizeName()} tracing sheet comes on ${n} sheets of ${on}, with cutting lines to tape them together.` : `Your ${sizeName()} tracing sheet fits on one sheet${plan.same ? "" : " of " + on}.`) + " Print at 100%, not “fit to page”.";
-    const box = $("advice"); $("frame-faces").hidden = !faces.length; box.textContent = "";
+    const box = $("advice"); box.textContent = "";
     if (!photo || !faces.length) return;
     const add = (tag, text, to = box, cls = "") => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; to.append(e); return e; };
     const seen = facesOnSheet();
@@ -666,9 +826,14 @@
     c.save(); c.beginPath(); c.rect(0, 0, f.w, f.h); c.clip();
     c.imageSmoothingQuality = "high";
     if (view === "tones" && tones) c.drawImage(tones.canvas, tx + tones.x * k, ty + tones.y * k, tones.w * k, tones.h * k);
+    const ready = isReady(), bare = usesCut();
     if (view === "photo") {
-      c.drawImage(photo, tx, ty, W * k, H * k);
-      c.fillStyle = `rgba(255,255,255,${PHOTO_FADE})`; c.fillRect(0, 0, f.w, f.h);
+      if (bare) {
+        if (!ready) { c.globalAlpha = GHOST; c.drawImage(photo, tx, ty, W * k, H * k); c.globalAlpha = 1; }
+        cut.shown = cut.shown || cutPhoto(1600);
+        c.drawImage(cut.shown, tx + cut.x * k, ty + cut.y * k, cut.vw * k, cut.vh * k);
+      } else c.drawImage(photo, tx, ty, W * k, H * k);
+      if (ready) { c.fillStyle = `rgba(255,255,255,${PHOTO_FADE})`; c.fillRect(0, 0, f.w, f.h); }
     }
     c.lineJoin = c.lineCap = "round"; c.lineWidth = Math.max(0.5, 1.6 / css);
     const colour = view === "lines" ? ["#111", "#111"] : ["#d90d0d", "#0a50d8"];
@@ -678,42 +843,46 @@
       c.setLineDash(type === "shadow" ? [c.lineWidth * 4, c.lineWidth * 3] : []);
       c.beginPath(); pts.forEach((p, i) => c[i ? "lineTo" : "moveTo"](tx + p[0] * k, ty + p[1] * k)); c.stroke();
     };
-    if (view !== "tones") visibleAuto.forEach(l => stroke(l.pts, l.type));
-    if (view !== "tones") own.forEach(l => stroke(curve(l.pts), l.type));
+    if (ready && view !== "tones") { visibleAuto.forEach(l => stroke(l.pts, l.type)); own.forEach(l => stroke(curve(l.pts), l.type)); }
+    if (ready && view === "tones") { colour[0] = "#999"; outline.forEach(l => stroke(l.pts, l.type)); }
     if (draft) {
       stroke(curve(hover ? [...draft.pts, hover] : draft.pts), draft.type);
       c.setLineDash([]); c.fillStyle = "#fff";
       draft.pts.forEach(p => { c.beginPath(); c.arc(tx + p[0] * k, ty + p[1] * k, 3.5 / css, 0, 7); c.fill(); c.stroke(); });
     }
-    if (tool === "erase" && hover) {
+    if (BRUSH[tool] && hover) {
       c.setLineDash([]); c.strokeStyle = "#333"; c.lineWidth = 1 / css;
-      c.beginPath(); c.arc(tx + hover[0] * k, ty + hover[1] * k, 12 / css, 0, 7); c.stroke();
+      c.beginPath(); c.arc(tx + hover[0] * k, ty + hover[1] * k, BRUSH[tool] / css, 0, 7); c.stroke();
     }
     c.restore(); c.setTransform(1, 0, 0, 1, 0, 0);
     $("finish").hidden = !draft;
   }
+  const BRUSH = { erase: 12, keep: 16, drop: 16 };       // radius on screen, px
+  const brushSize = () => BRUSH[tool] / (paper.clientWidth / sheet().w) / scale();
   let raf = 0;
   const redraw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); };
 
   // ---------------------------------------------------------------- lines: erase and undo
-  function applyEraser(lines, dabs) {
-    if (!dabs.length) return lines;
+  const applyEraser = (lines, dabs) => dabs.length ? applyFilter(lines, p => !dabs.some(d => (p[0] - d.x) ** 2 + (p[1] - d.y) ** 2 < d.r * d.r)) : lines;
+  function applyFilter(lines, keep) {   // cut the pieces out of the lines where keep(point) fails
     const out = [];
     for (const l of lines) {
       let run = [];
       const flush = () => { if (run.length > 3 || run.length === l.pts.length) out.push({ type: l.type, pts: run }); run = []; };
       for (const p of l.pts) {
-        if (dabs.some(d => (p[0] - d.x) ** 2 + (p[1] - d.y) ** 2 < d.r * d.r)) flush(); else run.push(p);
+        if (keep(p)) run.push(p); else flush();
       }
       if (run.length) flush();
     }
     return out;
   }
-  function remember() { history.push({ own, erased }); if (history.length > 200) history.shift(); }
+  function remember() { history.push({ own, erased, touch }); if (history.length > 200) history.shift(); }
   function undo() {
     if (draft) { draft.pts.pop(); if (!draft.pts.length) draft = null; return redraw(); }
     const h = history.pop(); if (!h) return;
-    own = h.own; erased = h.erased; visibleAuto = applyEraser(autoLines, erased); redraw();
+    own = h.own; erased = h.erased; visibleAuto = applyEraser(autoLines, erased);
+    if (touch !== h.touch) { touch = h.touch; applyTouch(); if (made && h.touch === made.touch && cut) made.cut = cut.id; showStage(); }
+    redraw();
   }
   function finishDraft() {
     if (!draft) return;
@@ -722,7 +891,7 @@
     draft = null; redraw();
   }
   function eraseAt(p) {
-    const dab = { x: p[0], y: p[1], r: 12 / (paper.clientWidth / sheet().w) / scale() };
+    const dab = { x: p[0], y: p[1], r: brushSize() };
     erased = [...erased, dab]; visibleAuto = applyEraser(visibleAuto, [dab]);
     own = own.filter(l => !curve(l.pts).some(q => (q[0] - dab.x) ** 2 + (q[1] - dab.y) ** 2 < dab.r * dab.r));
   }
@@ -735,14 +904,39 @@
     timers[name] = setTimeout(() => { fn(); pending.delete(name); $("busy").hidden = !pending.size; render(); }, wait);
   }
   function combineLines() {
-    const on = $("use-faces").checked ? faces : [];
-    autoLines = [...clearFaces(edges, on), ...on.flatMap(f => f.lines)];
+    const on = $("use-faces").checked ? faces : [], c = usesCut() ? traceCut() : null;
+    const within = lines => c ? applyFilter(lines, c.inside) : lines;
+    outline = c ? c.lines : [];
+    autoLines = [...clearFaces(within(edges), on), ...clearFaces(outline, on, false), ...on.flatMap(f => f.sure ? f.lines : within(f.lines))];
     visibleAuto = applyEraser(autoLines, erased);
   }
   const updateLines = () => later("lines", () => { edges = findLines(+$("detail").value); combineLines(); });
   const updateTones = () => later("tones", buildTones);
+  // First the crop, then the drawing. A drawing stays valid until the crop or the background changes.
+  const isReady = () => !!(made && near(made.region, onSheet(), 0.03) && ($("cut").checked ? usesCut() && made.cut === cut.id : !made.cut));
+  let wasReady = false;
+  function showStage() {
+    const ready = isReady();
+    document.querySelectorAll("[data-ready]").forEach(e => e.hidden = !ready);
+    document.querySelectorAll('[data-tool="keep"], [data-tool="drop"]').forEach(e => e.hidden = !usesCut());
+    $("make").hidden = ready; $("download").hidden = !ready; $("make").textContent = made ? "Update drawing" : "Make drawing";
+    $("make").disabled = !photo || !!($("cut").checked && !usesCut());
+    if (!ready) { if (view !== "photo") setView("photo"); if (["contour", "shadow", "erase"].includes(tool)) setTool("move"); }
+    if (["keep", "drop"].includes(tool) && !usesCut()) setTool("move");
+    if (ready !== wasReady) { wasReady = ready; setHint(); requestAnimationFrame(render); }
+  }
+  function make() {
+    if (!photo) return;
+    $("busy").hidden = false; $("make").disabled = true;
+    setTimeout(() => {
+      made = { region: onSheet(), cut: usesCut() ? cut.id : 0, touch };
+      edges = findLines(+$("detail").value); combineLines(); buildTones();
+      $("busy").hidden = true; showStage(); setTool("erase"); render();
+    }, 30);
+  }
+
   let centre = null;                    // photo point in the middle of the sheet, kept when the size changes
-  const reframed = () => { const f = frame(), k = scale(); centre = [(f.w / 2 - tx) / k, (f.h / 2 - ty) / k]; updateLines(); updateTones(); showAdvice(); };
+  const reframed = () => { const f = frame(), k = scale(); centre = [(f.w / 2 - tx) / k, (f.h / 2 - ty) / k]; showAdvice(); showStage(); updateCutSoon(); };
 
   function say(text) { $("message").textContent = text; }
   function load(file) {
@@ -753,12 +947,13 @@
     img.onload = () => {
       photo = img;
       W = img.naturalWidth; H = img.naturalHeight; tones = null;
+      made = cut = null; touch = []; outline = []; $("cut").checked = $("to-faces").checked = false; $("to-faces").disabled = true; $("cut").disabled = false; $("cut-note").textContent = "";
       own = []; erased = []; history = []; draft = null; edges = []; faces = []; autoLines = visibleAuto = []; viewZoom = 1;
       $("zoom").value = 0;
       if ($("size").value !== "custom") $("orientation").value = W > H ? "landscape" : "portrait";
       centrePhoto();
-      $("empty").hidden = true; paper.hidden = false; $("download").disabled = false;
-      render(); reframed(); updateFaces();
+      $("empty").hidden = true; paper.hidden = false;
+      render(); setHint(); reframed(); queue(updateFaces);
     };
     img.src = url;
   }
@@ -781,14 +976,16 @@
       return fade ? doc.embedJpg(await blob(c, "image/jpeg", 0.9)) : doc.embedPng(await blob(c, "image/png"));
     };
     const { degrees } = PDFLib, grey = colour(.45, .45, .45), black = colour(0, 0, 0), plan = printPlan();
-    const lines = (p, area, z, off, c1, c2) => {   // area in pt, z = drawing scale, off = mm of the picture left of and above this page
+    const lines = (p, area, z, off, c1, c2, only) => {   // area in pt, z = drawing scale, off = mm of the picture left of and above this page
       const { x, y, width: w, height: h } = area;
       p.pushOperators(pushGraphicsState(), moveTo(x, y), lineTo(x + w, y), lineTo(x + w, y + h), lineTo(x, y + h), closePath(), clip(), endPath());
       const draw = (pts, shadow) => {
         const d = pts.map((q, i) => `${i ? "L" : "M"}${((tx + q[0] * k - off[0]) * z * PT).toFixed(2)} ${((ty + q[1] * k - off[1]) * z * PT).toFixed(2)}`).join(" ");
         p.drawSvgPath(d, { x, y: y + h, borderColor: shadow ? c2 : c1, borderWidth: s.w * s.h * z * z < 40000 ? 0.8 : 1.2, borderLineCap: LineCapStyle.Round, ...(shadow ? { borderDashArray: [6, 5] } : {}) });
       };
-      visibleAuto.forEach(l => draw(l.pts, l.type === "shadow")); own.forEach(l => draw(curve(l.pts), l.type === "shadow"));
+      if (only) only.forEach(l => draw(l.pts, false));
+      else visibleAuto.forEach(l => draw(l.pts, l.type === "shadow"));
+      if (!only) own.forEach(l => draw(curve(l.pts), l.type === "shadow"));
       p.pushOperators(popGraphicsState());
     };
     const rule = (p, x1, y1, x2, y2, dash) => p.drawLine({ start: { x: x1 * PT, y: y1 * PT }, end: { x: x2 * PT, y: y2 * PT }, thickness: 0.5, color: grey, ...(dash ? { dashArray: [4, 3] } : {}) });
@@ -825,8 +1022,8 @@
       p.drawText(caption + (z < 0.995 ? ` Shown at ${Math.round(z * 100)}% of the painting.` : ""), { x: at.x, y: (EDGE + 1) * PT, size: Math.min(7.5, pa * PT / 65), font, color: grey });
       return [p, at];
     };
-    if ($("p1").checked) { const [p, at] = reference("Photo with lines. Red: contour. Blue dashed: shadow edge."); p.drawImage(await picture(photo, { x: 0, y: 0, w: W, h: H }, true), at); lines(p, at, z, [0, 0], colour(.85, .05, .05), colour(.04, .31, .85)); }
-    if ($("p3").checked) { const [p, at] = reference("Tones. White: leave the paper. Work from light to dark."); p.drawImage(await picture(tones.canvas, tones, false), at); }
+    if ($("p1").checked) { const [p, at] = reference("Photo with lines. Red: contour. Blue dashed: shadow edge."); p.drawImage(await (usesCut() ? picture(cutPhoto(4000), { x: cut.x, y: cut.y, w: cut.vw, h: cut.vh }, true) : picture(photo, { x: 0, y: 0, w: W, h: H }, true)), at); lines(p, at, z, [0, 0], colour(.85, .05, .05), colour(.04, .31, .85)); }
+    if ($("p3").checked) { const [p, at] = reference("Tones. White: leave the paper. Work from light to dark."); p.drawImage(await picture(tones.canvas, tones, false), at); if (outline.length) lines(p, at, z, [0, 0], grey, grey, outline); }
     return doc.save();
   }
 
@@ -849,15 +1046,20 @@
 
   // ---------------------------------------------------------------- controls
   const HINTS = {
-    move: "Drag to move the photo on the sheet. Use Photo zoom to crop.",
+    move: "Drag to move the photo on the sheet.",
+    keep: "Drag over parts that should stay in the drawing.",
+    drop: "Drag over parts that should go.",
     contour: "Click point by point along the shape. Enter or double-click finishes the line, Esc cancels it.",
     shadow: "Click along the edge between light and shadow. Enter or double-click finishes the line, Esc cancels it.",
     erase: "Drag over lines you don't need. Zoom in for a finer eraser."
   };
+  function setHint() {
+    $("hint").textContent = !photo ? "" : HINTS[tool] + (tool === "move" ? isReady() ? " A new crop needs a new drawing." : " Happy with the crop? Then make the drawing." : "");
+  }
   function setTool(t) {
     if (t !== tool) finishDraft();
-    tool = t; hover = null; $("hint").textContent = HINTS[t];
-    paper.style.cursor = { move: "grab", erase: "none" }[t] || "crosshair";
+    tool = t; hover = null; setHint();
+    paper.style.cursor = { move: "grab", erase: "none", keep: "none", drop: "none" }[t] || "crosshair";
     document.querySelectorAll("[data-tool]").forEach(b => { b.classList.toggle("active", b.dataset.tool === t); b.setAttribute("aria-pressed", b.dataset.tool === t); });
     if (t !== "move" && view === "tones") setView("photo");
     redraw();
@@ -875,11 +1077,16 @@
     return [((e.clientX - r.left) / r.width * s.w - MARGIN - tx) / k, ((e.clientY - r.top) / r.height * s.h - MARGIN - ty) / k];
   }
   let drag = null;
+  function brushAt(p) {
+    if (tool === "erase") return eraseAt(p);
+    const d = { x: p[0], y: p[1], r: brushSize(), keep: tool === "keep" };
+    touch = [...touch, d]; dabOnCut(d); cut.id = ++stamp; cut.shown = null; if (isReady() !== wasReady) showStage();
+  }
   paper.addEventListener("pointerdown", e => {
     if (e.button) return;
     paper.setPointerCapture(e.pointerId); const p = point(e);
     if (tool === "move") { drag = { x: e.clientX, y: e.clientY, tx, ty }; paper.style.cursor = "grabbing"; }
-    else if (tool === "erase") { remember(); drag = {}; hover = p; eraseAt(p); redraw(); }
+    else if (BRUSH[tool]) { remember(); drag = {}; hover = p; brushAt(p); redraw(); }
     else {
       draft = draft || { type: tool, pts: [] };
       const a = draft.pts[0], near = a && draft.pts.length > 2 && Math.hypot(a[0] - p[0], a[1] - p[1]) * scale() * paper.clientWidth / sheet().w < 9;
@@ -894,9 +1101,9 @@
       tx = drag.tx + (e.clientX - drag.x) * m; ty = drag.ty + (e.clientY - drag.y) * m; clampPhoto(); return redraw();
     }
     if (tool === "move") return;
-    hover = point(e); if (drag) eraseAt(hover); redraw();
+    hover = point(e); if (drag) brushAt(hover); redraw();
   });
-  const release = () => { if (drag && tool === "move") { paper.style.cursor = "grab"; reframed(); } drag = null; };
+  const release = () => { if (drag && tool === "move") { paper.style.cursor = "grab"; if (drag.tx !== tx || drag.ty !== ty) { $("to-faces").checked = false; reframed(); } } drag = null; };
   paper.addEventListener("pointerup", release);
   paper.addEventListener("pointercancel", release);
   paper.addEventListener("pointerleave", () => { if (!drag) { hover = null; redraw(); } });
@@ -925,21 +1132,28 @@
     if (!photo) return;
     const f = frame(), k = scale(), o = lastK || k;
     tx = f.w / 2 - (f.w / 2 - tx) * k / o; ty = f.h / 2 - (f.h / 2 - ty) * k / o; lastK = k;
-    clampPhoto(); redraw(); reframed();
+    clampPhoto(); $("to-faces").checked = false; redraw(); reframed();
   });
   const resheet = () => {
     $("custom").hidden = $("size").value !== "custom"; $("orientation").disabled = $("size").value === "custom";
     if (!photo) return showAdvice();
+    if ($("to-faces").checked) return zoomToFaces();
     const f = frame(), k = scale(); tx = f.w / 2 - centre[0] * k; ty = f.h / 2 - centre[1] * k;
     clampPhoto(); lastK = k; redraw(); reframed();
   };
   ["size", "orientation", "cw", "ch"].forEach(i => $(i).addEventListener("change", resheet));
   $("printer").addEventListener("change", showAdvice);
-  $("use-faces").addEventListener("change", updateFaces);
-  $("frame-faces").addEventListener("click", () => {
+  $("use-faces").addEventListener("change", () => { combineLines(); redraw(); });
+  function zoomToFaces() {
     const c = facesCrop(); $("zoom").value = c.zoom;
     const f = frame(), k = scale(); lastK = k; tx = f.w / 2 - c.x * k; ty = f.h / 2 - c.y * k; clampPhoto(); redraw(); reframed();
+  }
+  $("to-faces").addEventListener("change", () => {
+    if ($("to-faces").checked) return zoomToFaces();
+    $("zoom").value = 0; lastK = scale(); centrePhoto(); redraw(); reframed();
   });
+  $("cut").addEventListener("change", () => { $("cut-note").textContent = ""; updateCut(); redraw(); });
+  $("make").addEventListener("click", make);
   $("detail").addEventListener("input", updateLines);
   $("levels").addEventListener("change", () => { setView("tones"); updateTones(); });
   $("simplify").addEventListener("input", () => { setView("tones"); updateTones(); });
@@ -949,7 +1163,7 @@
     if (t === "drop") load(e.dataTransfer.files[0]);
   }));
   window.addEventListener("resize", redraw);
-  setTool("move"); showAdvice();
+  setTool("move"); showAdvice(); showStage();
   </script>
 </body>
 </html>
