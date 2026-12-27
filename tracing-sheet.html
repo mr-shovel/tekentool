@@ -87,8 +87,10 @@
       <div data-ready hidden>
         <hr>
         <h2 class="h6">3. Lines and tones</h2>
-        <label for="detail" class="form-label">Automatic lines</label>
-        <input id="detail" type="range" min="0" max="10" value="5" class="form-range">
+        <label for="body" class="form-label">Lines in faces and hands</label>
+        <input id="body" type="range" min="0" max="10" value="5" class="form-range">
+        <label for="detail" class="form-label mt-2">Lines in clothing and objects</label>
+        <input id="detail" type="range" min="0" max="10" value="4" class="form-range">
         <div class="d-flex justify-content-between form-text mt-0"><span>None</span><span>Many</span></div>
         <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="use-faces" checked><label class="form-check-label" for="use-faces">Face lines and shadow edge</label></div>
         <label for="levels" class="form-label mt-3">Number of tones</label>
@@ -103,8 +105,8 @@
         <h2 class="h6">4. PDF</h2>
         <label for="printer" class="form-label">Paper in your printer</label>
         <select id="printer" class="form-select">
-          <option value="210x297" selected>A4</option>
-          <option value="297x420">A3</option>
+          <option value="auto" selected>A4 or A3, whichever fits</option>
+          <option value="210x297">A4 only</option>
           <option value="same">Same as the painting</option>
         </select>
         <div id="print-note" class="form-text"></div>
@@ -172,7 +174,9 @@
   const PAD = 0.04;       // analyse a little more than the sheet shows, so small shifts need no new run
   const GHOST = 0.18;     // how much of a removed background shows while choosing the crop
   // MediaPipe selfie segmentation. From a downloaded copy of this page it comes from the website.
-  const CUTTER = (location.protocol === "file:" ? "https://mr-shovel.github.io/tekentool/" : "") + "models/selfie.json";
+  const MODELS = new URL("models/", location.protocol === "file:" ? "https://mr-shovel.github.io/tekentool/" : location.href).href;
+  const CUTTER = MODELS + "selfie.json";
+  const FACEMESH = MODELS + "facemesh-attention.json";   // MediaPipe face mesh with separate attention for eyes and lips
   const HUMAN = "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.6/";   // MediaPipe face mesh for the browser
   const $ = id => document.getElementById(id);
   const paper = $("paper"), stage = $("stage");
@@ -249,14 +253,14 @@
     return { x, y, vw, vh, w, h, z, planes };
   }
 
-  // Canny edges on the colour planes, followed into polylines and smoothed.
-  function findLines(detail, region, px = 520 + detail * 60) {
-    if (!detail) return [];
-    const v = pixels(px, region), { w, h } = v, f = v.z, n = w * h;
-    const mag = new Float32Array(n), gx = new Float32Array(n), gy = new Float32Array(n);
-    for (const plane of v.planes) {
-      let p = guided(plane, w, h, 4, 900);
-      p = boxBlur(boxBlur(p, w, h, 1), w, h, 1);
+  // ---------------------------------------------------------------- finding lines
+  const blur = (a, w, h, r, times) => { for (let i = 0; i < times; i++) a = boxBlur(a, w, h, r); return a; };
+
+  // Edges: the strongest step over all planes. Texture is smoothed away first.
+  function edgesOf(planes, w, h, eps) {
+    const n = w * h, mag = new Float32Array(n), gx = new Float32Array(n), gy = new Float32Array(n);
+    for (const plane of planes) {
+      const p = blur(guided(plane, w, h, 4, eps), w, h, 1, 2);
       for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
         const dx = p[i - w + 1] + 2 * p[i + 1] + p[i + w + 1] - p[i - w - 1] - 2 * p[i - 1] - p[i + w - 1];
         const dy = p[i + w - 1] + 2 * p[i + w] + p[i + w + 1] - p[i - w - 1] - 2 * p[i - w] - p[i - w + 1];
@@ -264,18 +268,46 @@
         if (m > mag[i]) { mag[i] = m; gx[i] = dx; gy[i] = dy; }
       }
     }
-    const low = 46 - detail * 3, high = low * 2.2, keep = new Uint8Array(n), stack = [];
+    return { mag, gx, gy };
+  }
+
+  // Edges on a coarse scale: wool and small wrinkles are gone, sleeves and collars become long lines.
+  function broadEdgesOf(planes, w, h, r) {
+    const n = w * h, mag = new Float32Array(n), gx = new Float32Array(n), gy = new Float32Array(n);
+    for (const plane of planes) {
+      const p = blur(plane, w, h, r, 3);
+      for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+        const dx = (p[i + 1] - p[i - 1]) * 2 * r, dy = (p[i + w] - p[i - w]) * 2 * r, m = Math.hypot(dx, dy);
+        if (m > mag[i]) { mag[i] = m; gx[i] = dx; gy[i] = dy; }
+      }
+    }
+    return { mag, gx, gy };
+  }
+
+  // Creases: narrow dark valleys, such as between fingers. One line each, where an edge would give two.
+  function creasesOf(lum, w, h, r) {
+    const n = w * h, p = blur(lum, w, h, r, 3), s2 = r * (r + 1), mag = new Float32Array(n), gx = new Float32Array(n), gy = new Float32Array(n);
+    for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+      const xx = p[i + 1] - 2 * p[i] + p[i - 1], yy = p[i + w] - 2 * p[i] + p[i - w], xy = (p[i + w + 1] + p[i - w - 1] - p[i + w - 1] - p[i - w + 1]) / 4;
+      const t = Math.sqrt((xx - yy) ** 2 / 4 + xy * xy), a = (xx + yy) / 2 + t, b = (xx + yy) / 2 - t;
+      if (a <= 0 || Math.abs(b) > 0.7 * a) continue;     // a dot or a flat spot, not a line
+      const q = 0.5 * Math.atan2(2 * xy, xx - yy); mag[i] = a * s2; gx[i] = Math.cos(q); gy[i] = Math.sin(q);
+    }
+    return { mag, gx, gy };
+  }
+
+  // Thin to one pixel and follow into chains of pixels. Weak parts only stay when they continue a strong one.
+  function chainsOf({ mag, gx, gy }, w, h, low, high, ok = () => true) {
+    const n = w * h, keep = new Uint8Array(n), stack = [], nb = [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1];
     for (let y = 2; y < h - 2; y++) for (let x = 2, i = y * w + 2; x < w - 2; x++, i++) {
-      const m = mag[i]; if (m < low) continue;
+      const m = mag[i]; if (m < low || !ok(i)) continue;
       const ax = Math.abs(gx[i]), ay = Math.abs(gy[i]), sx = gx[i] > 0 ? 1 : -1, sy = gy[i] > 0 ? w : -w;
       let a, b;
       if (ax > ay) { const t = ay / ax; a = mag[i + sx] * (1 - t) + mag[i + sx + sy] * t; b = mag[i - sx] * (1 - t) + mag[i - sx - sy] * t; }
       else { const t = ax / (ay || 1); a = mag[i + sy] * (1 - t) + mag[i + sx + sy] * t; b = mag[i - sy] * (1 - t) + mag[i - sx - sy] * t; }
       if (m >= a && m > b) { keep[i] = 1; if (m > high) { keep[i] = 2; stack.push(i); } }
     }
-    const nb = [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1];
     while (stack.length) { const i = stack.pop(); for (const d of nb) if (keep[i + d] === 1) { keep[i + d] = 2; stack.push(i + d); } }
-
     const free = i => keep[i] === 2;
     const walk = i => {
       const chain = [i]; keep[i] = 0; let px = 0, py = 0;
@@ -283,43 +315,119 @@
         let best = 0, score = -9;
         for (const d of nb) {
           if (!free(i + d)) continue;
-          const dx = ((i + d) % w) - (i % w), dy = Math.round((i + d - i - dx) / w), l = Math.hypot(dx, dy);
+          const dx = ((i + d) % w) - (i % w), dy = Math.round((d - dx) / w), l = Math.hypot(dx, dy);
           const s = (dx * px + dy * py) / l + (l === 1 ? 0.2 : 0);
           if (s > score) { score = s; best = d; }
         }
         if (!best) return chain;
         const x0 = i % w, y0 = (i / w) | 0; i += best; keep[i] = 0; chain.push(i);
-        const vx = (i % w) - x0, vy = ((i / w) | 0) - y0;
-        px = px * 0.6 + vx * 0.4; py = py * 0.6 + vy * 0.4;
+        px = px * 0.6 + ((i % w) - x0) * 0.4; py = py * 0.6 + (((i / w) | 0) - y0) * 0.4;
       }
     };
     const degree = i => { let c = 0; for (const d of nb) if (free(i + d)) c++; return c; };
+    const back = i => { for (const d of nb) if (free(i + d)) return walk(i + d); return []; };
     const chains = [];
-    for (let pass = 0; pass < 2; pass++)
-      for (let i = w; i < n - w; i++) if (free(i) && (pass || degree(i) === 1)) {
-        const a = walk(i), b = walk2(i);
-        chains.push(b.reverse().concat(a));
-      }
-    function walk2(i) { for (const d of nb) if (free(i + d)) return walk(i + d); return []; }
+    for (let pass = 0; pass < 2; pass++) for (let i = w; i < n - w; i++) if (free(i) && (pass || degree(i) === 1)) { const a = walk(i), b = back(i); chains.push(b.reverse().concat(a)); }
+    return chains;
+  }
 
-    // Long or strong lines stay; short faint ones are texture.
-    const minScore = (13 - detail) * 260, minLen = 20 - detail;
-    const out = [];
-    for (const c of chains) {
-      let s = 0; for (const i of c) s += mag[i];
-      if (c.length < minLen || s < minScore) continue;
-      let p = c.map(i => [v.x + (i % w + 0.5) / f, v.y + (((i / w) | 0) + 0.5) / f]);
-      const closed = c.length > 12 && Math.hypot(p[0][0] - p.at(-1)[0], p[0][1] - p.at(-1)[1]) < 3 / f;
-      for (let k = 0; k < 4; k++) p = p.map((q, j) => {
-        const a = p[j - 1] || (closed ? p.at(-1) : null), b = p[j + 1] || (closed ? p[0] : null);
-        return a && b ? [(a[0] + 2 * q[0] + b[0]) / 4, (a[1] + 2 * q[1] + b[1]) / 4] : q;
-      });
-      if (closed) p.push(p[0]);
-      const xs = p.map(q => q[0]), ys = p.map(q => q[1]), span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-      if (!closed && lengthOf(p) > 2.3 * span) continue;     // a scribble, so texture
-      out.push({ type: "contour", pts: p });
+  // Pixels to a smooth line in photo coordinates; null for scribbles, which are texture.
+  function lineOf(chain, v, times) {
+    const { w, z } = v; let p = chain.map(i => [v.x + (i % w + 0.5) / z, v.y + (((i / w) | 0) + 0.5) / z]);
+    if (p.length > 12 && dist(p[0], p.at(-1)) < 3 / z) p.push(p[0]);
+    const closed = p[0] === p.at(-1); p = smooth(p, times);
+    const xs = p.map(q => q[0]), ys = p.map(q => q[1]), span = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    return !closed && lengthOf(p) > 2.3 * span ? null : p;
+  }
+
+  // Cut a curl off the ends of a line, where the edge wandered off into something else.
+  function uncurl(p, tail) {
+    if (p[0] === p.at(-1) || lengthOf(p) < 3 * tail) return p;
+    for (let side = 0; side < 2; side++) {
+      for (;;) {
+        let k = 1, l = 0; while (k < p.length && l < tail) { l += dist(p[k - 1], p[k]); k++; }
+        if (l < tail || dist(p[0], p[k - 1]) > 0.62 * l) break;
+        p = p.slice(3);
+      }
+      p = [...p].reverse();
     }
-    return out;
+    return p;
+  }
+
+  // How much a pixel looks like skin, 0 to 1. The colour comes from the faces in this very photo.
+  function skinOf(v) {
+    const { w, h, planes: [R, G, B] } = v, soft = [R, G, B].map(p => blur(p, w, h, 1, 3)), out = new Float32Array(w * h);
+    for (const { a, b, saa, sbb, sab } of faces.map(f => f.skin).filter(Boolean)) {
+      const det = saa * sbb - sab * sab;
+      for (let i = 0; i < out.length; i++) {
+        const x = Math.log((soft[0][i] + 4) / (soft[1][i] + 4)) - a, y = Math.log((soft[1][i] + 4) / (soft[2][i] + 4)) - b;
+        out[i] = Math.max(out[i], Math.exp(-(x * x * sbb - 2 * x * y * sab + y * y * saa) / det / 5));
+      }
+    }
+    return blur(out, w, h, 2, 2);
+  }
+
+  let work = null;                      // what the analysis found; the sliders only choose from it
+  // Every line gets a rank by what it describes: skin and glasses first, folds in clothing last.
+  function analyse() {
+    const v = pixels(1100), { w, h, z } = v, [R, G, B] = v.planes, lum = R.map((r, i) => 0.299 * r + 0.587 * G[i] + 0.114 * B[i]);
+    const skin = faces.some(f => f.skin) ? skinOf(v) : new Float32Array(w * h), zone = blur(skin.map(q => q > 0.4 ? 1 : 0), w, h, 3, 2);
+    work = { v, skin, edges: [], creases: [], cloth: [] };
+    const mean = (c, a) => c.reduce((t, i) => t + a[i], 0) / c.length, unit = 1 / z, tail = subject() * 0.16;
+    const faceAt = p => faces.find(f => f.sure && dist(p, [f.x, f.y]) < f.h * 0.62);
+
+    const e = edgesOf([...v.planes, skin.map(q => q * 160)], w, h, 900), real = edgesOf(v.planes, w, h, 900).mag;
+    for (const c of chainsOf(e, w, h, 22, 50)) {
+      if (c.length < 16) continue;
+      const s = mean(c, e.mag), raw = lineOf(c, v, 12), pts = raw && uncurl(raw, tail); if (!pts || pts.length < 8 || mean(c, real) < 26) continue;   // blotches in the skin colour alone
+      let one = 0, two = 0;                              // skin on either side of the line
+      for (const i of c) { const l = Math.hypot(e.gx[i], e.gy[i]) || 1, dx = Math.round(6 * e.gx[i] / l), dy = Math.round(6 * e.gy[i] / l) * w; one += skin[i + dx + dy] || 0; two += skin[i - dx - dy] || 0; }
+      one /= c.length; two /= c.length;
+      const f = faceAt(pts[pts.length >> 1]), len = c.length * unit;
+      if (f && pts.filter(p => inHull(p, f.hull)).length > 0.5 * pts.length) continue;   // the face has its own lines
+      const kind = Math.max(one, two) > 0.45 && Math.abs(one - two) > 0.3 ? "border" : Math.min(one, two) > 0.4 ? "shade" : "cloth";
+      work.edges.push({ pts, s, len, kind, face: f });
+    }
+    // Clothing: long and clear lines first, the rest are folds.
+    const big = broadEdgesOf(v.planes, w, h, 3);
+    for (const c of chainsOf(big, w, h, 12, 26)) {
+      if (c.length * unit < subject() * 0.15 || mean(c, zone) > 0.5) continue;
+      const pts = lineOf(c, v, 12); if (!pts || pts.filter(p => faces.some(f => inHull(p, f.hull))).length > 0.4 * pts.length) continue;
+      work.cloth.push({ pts, len: c.length * unit, s: mean(c, big.mag) * Math.sqrt(c.length * unit / subject()) });
+    }
+    work.cloth.sort((p, q) => q.s - p.s);
+
+    const a = creasesOf(lum, w, h, 1), b = creasesOf(lum, w, h, 2);
+    for (let i = 0; i < a.mag.length; i++) if (b.mag[i] > a.mag[i]) { a.mag[i] = b.mag[i]; a.gx[i] = b.gx[i]; a.gy[i] = b.gy[i]; }
+    for (const c of chainsOf(a, w, h, 2, 4.5, i => zone[i] > 0.15)) {
+      if (c.length < 10 || mean(c, zone) < 0.55) continue;
+      const pts = lineOf(c, v, 5), face = pts && faceAt(pts[pts.length >> 1]);
+      if (!pts || face && face.eyes.some(q => pts.filter(p => dist(p, q) < face.h * 0.17).length > pts.length / 2)) continue;   // wrinkles around the eyes only make someone older
+      work.creases.push({ pts, s: mean(c, a.mag), len: c.length * unit, face });
+    }
+  }
+
+  const inHull = (p, q) => { let c = false; for (let i = 0, j = q.length - 1; i < q.length; j = i++) if ((q[i][1] > p[1]) !== (q[j][1] > p[1]) && p[0] < (q[j][0] - q[i][0]) * (p[1] - q[i][1]) / (q[j][1] - q[i][1]) + q[i][0]) c = !c; return c; };
+
+  const subject = () => Math.max(...faces.map(f => f.h), 0) || Math.max(work.v.vw, work.v.vh) / 5;      // the measure for short and long
+  function pickLines() {
+    const cloth = +$("detail").value, body = +$("body").value, out = [], size = subject();
+    const add = (l, type) => out.push({ type, pts: l.pts });
+    if (body) for (const l of work.creases) if (l.len > size * (0.13 - 0.01 * body) && l.s > (l.face ? 9.5 : 6) - 0.6 * body) add(l, "contour");
+    const taken = out.flatMap(l => l.pts.filter((_, i) => i % 3 === 0)).map(p => ({ x: p[0], y: p[1], r: size * 0.03 })), first = out.length;
+    if (body) for (const l of work.edges) if (l.kind === "border" && l.len > size * 0.08 || l.kind === "shade" && l.s > 130 - 8 * body && l.len > size * 0.25) add(l, "contour");
+    if (cloth) {
+      const spots = [];
+      const use = (l, type, gap) => {                    // not when it runs along a line that is already there
+        if (l.pts.filter(p => spots.every(q => dist(p, q) > size * gap)).length < 0.5 * l.pts.length) return;
+        add(l, type); l.pts.forEach((p, i) => { if (i % 4 === 0) spots.push(p); });
+      };
+      const sharp = work.edges.filter(l => l.kind === "cloth" && l.len > size * 0.08);
+      for (const l of sharp) if (l.s > 170) use(l, "contour", 0.015);                            // stripes, dots, buttons
+      for (const l of work.cloth) if (l.s > 100 - 8 * cloth && !(l.pts[0] === l.pts.at(-1) && l.len < size * 0.5)) use(l, l.s > 80 ? "contour" : "fold", 0.05);
+      for (const l of sharp) if (l.s > 130 - 5 * cloth) use(l, "contour", 0.05);
+    }
+    return [...out.slice(0, first), ...applyEraser(out.slice(first), taken).filter(l => lengthOf(l.pts) > size * 0.06)];
   }
 
   // Tone map: smooth, split the visible part in n tones with k-means, remove crumbs.
@@ -465,8 +573,8 @@
     const off = { enabled: false };
     const h = new (window.Human.Human || window.Human.default)({
       backend: "webgl", modelBasePath: HUMAN + "models/", cacheSensitivity: 0, warmup: "none", debug: false, filter: off,
-      face: { enabled: true, detector: { maxDetected: 10, rotation: true, minConfidence: 0.3, skipFrames: 0, skipTime: 0 }, mesh: { enabled: true }, iris: { enabled: true },
-        emotion: off, description: off, attention: off, antispoof: off, liveness: off },
+      face: { enabled: true, detector: { maxDetected: 10, rotation: true, minConfidence: 0.3, skipFrames: 0, skipTime: 0 }, mesh: { enabled: true }, iris: off, attention: { enabled: true, modelPath: FACEMESH },
+        emotion: off, description: off, antispoof: off, liveness: off },
       body: off, hand: off, object: off, gesture: off, segmentation: off
     });
     await h.load();
@@ -525,7 +633,7 @@
       const mesh = Array.from({ length: n }, (_, i) => [middle(near.map(f => f.mesh[i][0])), middle(near.map(f => f.mesh[i][1]))]);
       const m = { ...measure(mesh), score: middle(near.map(f => f.score)) };
       const jump = near.reduce((t, f) => t + f.mesh.slice(0, 468).reduce((u, p, i) => u + dist(p, mesh[i]), 0) / 468, 0) / near.length / m.h;
-      if (m.score > 0.55 && !out.some(o => same(o, m))) out.push({ ...m, mesh, sure: jump < 0.02 });
+      if (m.score > 0.55 && jump < 0.12 && !out.some(o => same(o, m))) out.push({ ...m, mesh, jump, sure: jump < 0.014 });
     }
     if (photo !== src) return null;
     const max = Math.max(...out.map(f => f.h));          // small ones are pictures on the wall
@@ -536,12 +644,9 @@
     const { mesh: m, sure } = f, chin = m[152], up = [(m[10][0] - chin[0]) / f.h, (m[10][1] - chin[1]) / f.h];
     const h = 1.15 * Math.max(f.h, 1.25 * dist(m[234], m[454]));                               // the mesh stops below the hairline
     const face = { h, sure, x: chin[0] + up[0] * 0.55 * h, y: chin[1] + up[1] * 0.55 * h, r: (sure ? 0.65 : 1.05) * h };
-    if (!sure) {                        // no reliable landmarks: look for finer edges here instead
-      const q = face.near = 0.65 * h;
-      const x = Math.max(0, face.x - q), y = Math.max(0, face.y - q);
-      const region = { x, y, vw: Math.min(W - x, 2 * q), vh: Math.min(H - y, 2 * q) };
-      return { ...face, lines: findLines(7, region, 360).filter(l => l.pts.every(p => dist(p, [face.x, face.y]) < q)) };
-    }
+    face.skin = skinColour(m, f.h); face.hull = MESH.oval.map(i => m[i]); face.eyes = [[33, 133], [263, 362]].map(([a, b]) => [(m[a][0] + m[b][0]) / 2, (m[a][1] + m[b][1]) / 2]);
+    if (!sure) return { ...face, lines: [] };            // no reliable landmarks: the creases have to do
+    const glasses = findGlasses(m).map(pts => ({ type: "contour", pts }));
     const line = (ids, type = "contour") => ({ type, pts: curve(ids.map(i => m[i])) }), lines = [line(MESH.jaw), line(MESH.nose)];
     MESH.brows.forEach(b => lines.push(line(b)));
     for (const e of MESH.eyes) {
@@ -570,7 +675,76 @@
     lines.push(line(MESH.lipTop), line(MESH.lipUnder));
     if (dist(m[13], m[14]) / dist(m[78], m[308]) > 0.05) lines.push(line(MESH.lipLow));       // open mouth
     lines.push(...shadowEdge(m, f.h));
-    return { ...face, lines };
+    // The frame goes before everything it covers.
+    const frame = glasses.flatMap(l => l.pts.filter((_, i) => i % 2 === 0)).map(p => ({ x: p[0], y: p[1], r: h * 0.014 }));
+    const rest = applyEraser(lines.filter(l => l.type === "contour"), frame).filter(l => lengthOf(l.pts) > h * 0.06);
+    return { ...face, lines: [...glasses, ...rest, ...lines.filter(l => l.type !== "contour")] };
+  }
+
+  // Glasses: a dark ring around both eyes. Looks for the best closed ring in every direction from the eye,
+  // then for the bridge and the arms. Returns [] when there is no such ring.
+  function findGlasses(m) {
+    const mid = (a, b) => [(m[a][0] + m[b][0]) / 2, (m[a][1] + m[b][1]) / 2], e1 = mid(33, 133), e2 = mid(263, 362), d = dist(e1, e2);
+    const D = 120, z = D / d, w = Math.round(3 * D), h = Math.round(1.7 * D), ox = w / 2, oy = 0.75 * D, a = Math.atan2(e2[1] - e1[1], e2[0] - e1[0]), cos = Math.cos(a), sin = Math.sin(a), c = [(e1[0] + e2[0]) / 2, (e1[1] + e2[1]) / 2];
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    const g = cv.getContext("2d", { willReadFrequently: true }); g.fillStyle = "#888"; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = "high";
+    g.translate(ox, oy); g.scale(z, z); g.rotate(-a); g.drawImage(photo, -c[0], -c[1], W, H);
+    const px = g.getImageData(0, 0, w, h).data, lum = new Float32Array(w * h); for (let i = 0; i < lum.length; i++) lum[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    const all = [1, 2, 3].map(q => creasesOf(lum, w, h, q)), mag = new Float32Array(w * h), nx = new Float32Array(w * h), ny = new Float32Array(w * h);
+    for (const q of all) for (let i = 0; i < mag.length; i++) if (q.mag[i] > mag[i]) { mag[i] = q.mag[i]; nx[i] = q.gx[i]; ny[i] = q.gy[i]; }
+    const dark = (x, y, ux, uy) => { const i = Math.round(y) * w + Math.round(x); return x < 1 || y < 1 || x > w - 2 || y > h - 2 ? 0 : Math.min(14, mag[i]) * (nx[i] * ux + ny[i] * uy) ** 2; };
+    // Best path through a table of scores [step][choice], small jumps only.
+    const path = (S, loop, stiff) => {
+      const n = S.length, k = S[0].length, T = loop ? 3 * n : n, from = []; let best = new Float32Array(S[0]);
+      for (let t = 1; t < T; t++) {
+        const next = new Float32Array(k), f = new Int16Array(k);
+        for (let j = 0; j < k; j++) { let v = -1e9; for (let q = Math.max(0, j - 2); q <= Math.min(k - 1, j + 2); q++) { const b = best[q] - stiff * Math.abs(q - j); if (b > v) { v = b; f[j] = q; } } next[j] = v + S[t % n][j]; }
+        best = next; from.push(f);
+      }
+      let j = best.indexOf(Math.max(...best)); const out = [j]; for (let t = T - 2; t >= 0; t--) { j = from[t][j]; out.push(j); } out.reverse();
+      return loop ? out.slice(n, 2 * n) : out;
+    };
+    const N = 90, r0 = 0.2 * D, R = Math.round(0.42 * D), back = p => { const x = (p[0] - ox) / z, y = (p[1] - oy) / z; return [c[0] + x * cos - y * sin, c[1] + x * sin + y * cos]; };
+    const rings = [-1, 1].map(side => {
+      const cx = ox + side * D * 0.52, cy = oy + 0.05 * D, S = [];
+      for (let t = 0; t < N; t++) { const q = t / N * 2 * Math.PI, ux = Math.cos(q), uy = Math.sin(q); S.push(Float32Array.from({ length: R }, (_, j) => dark(cx + ux * (r0 + j), cy + uy * (r0 + j), ux, uy))); }
+      const js = path(S, true, 0.8), low = js.map((j, t) => [t / N * 360, S[t][j]]).filter(([q]) => q > 15 && q < 165).map(q => q[1]);
+      let rad = js.map(j => r0 + j); for (let i = 0; i < 2; i++) rad = rad.map((q, t) => (rad[(t + N - 1) % N] + 2 * q + rad[(t + 1) % N]) / 4);
+      return { cx, cy, side, rad, whole: js.filter((j, t) => S[t][j] > 2.5).length / N, under: low.filter(q => q > 2.5).length / low.length, power: low.reduce((p, q) => p + q, 0) / low.length };
+    });
+    if (!rings.every(q => q.under > 0.7 && q.power > 4.5 && q.whole > 0.7)) return [];
+    const at = (q, t) => { const k = ((t % N) + N) % N, an = k / N * 2 * Math.PI; return [q.cx + q.rad[k] * Math.cos(an), q.cy + q.rad[k] * Math.sin(an)]; };
+    const lines = rings.map(q => { const p = Array.from({ length: N }, (_, t) => back(at(q, t))); p.push(p[0]); return p; });
+    const across = (x0, x1, top, bottom) => {              // a dark line from x0 to x1
+      const n = Math.max(6, Math.round(Math.abs(x1 - x0) / 2)), k = Math.round(bottom - top), S = Array.from({ length: n }, (_, t) => Float32Array.from({ length: k }, (_, j) => dark(x0 + (x1 - x0) * t / (n - 1), top + j, 0, 1)));
+      const js = path(S, false, 0.8); let y = js.map(j => top + j); for (let i = 0; i < 4; i++) y = y.map((q, t) => t && t < n - 1 ? (y[t - 1] + 2 * q + y[t + 1]) / 4 : q);
+      return { p: y.map((q, t) => [x0 + (x1 - x0) * t / (n - 1), q]), ok: js.filter((j, t) => S[t][j] > 2.5).length / n };
+    };
+    const inner = q => Array.from({ length: N }, (_, t) => at(q, t)).filter(p => p[1] < oy + 0.1 * D).reduce((b, p) => (p[0] - b[0]) * -q.side > 0 ? p : b), outer = q => Array.from({ length: N }, (_, t) => at(q, t)).filter(p => p[1] < oy + 0.05 * D).reduce((b, p) => (p[0] - b[0]) * q.side > 0 ? p : b);
+    const [l, r] = rings.map(inner), bridge = across(l[0], r[0], oy - 0.3 * D, oy + 0.2 * D); if (r[0] > l[0]) lines.push(bridge.p.map(back));
+    for (const [q, id] of [[rings[0], 127], [rings[1], 356]]) {
+      const o = outer(q), t = m[id], ex = ox + ((t[0] - c[0]) * cos + (t[1] - c[1]) * sin) * z; if ((ex - o[0]) * q.side < 0.1 * D) continue;
+      const arm = across(o[0], ex, oy - 0.35 * D, oy + 0.15 * D); if (arm.ok > 0.6) lines.push(arm.p.map(back));
+    }
+    return lines;
+  }
+
+  // Mean and spread of the skin colour of a face, as ratios between the channels, so light hardly matters.
+  function skinColour(m, h) {
+    const N = 160, oval = MESH.oval.map(i => m[i]), cx = oval.reduce((t, p) => t + p[0], 0) / oval.length, cy = oval.reduce((t, p) => t + p[1], 0) / oval.length, z = N / (h * 1.2);
+    const c = document.createElement("canvas"); c.width = c.height = N;
+    const g = c.getContext("2d", { willReadFrequently: true }), at = p => [(p[0] - cx) * z + N / 2, (p[1] - cy) * z + N / 2];
+    g.drawImage(photo, N / 2 - cx * z, N / 2 - cy * z, W * z, H * z);
+    const d = g.getImageData(0, 0, N, N).data; g.clearRect(0, 0, N, N); g.beginPath();
+    oval.forEach((p, i) => { const q = at(p); g[i ? "lineTo" : "moveTo"](N / 2 + (q[0] - N / 2) * 0.85, N / 2 + (q[1] - N / 2) * 0.85); }); g.fill();
+    g.globalCompositeOperation = "destination-out";      // not the eyes and the mouth
+    for (const [i, j, q] of [[33, 133, 0.2], [263, 362, 0.2], [78, 308, 0.2]]) { const p = at([(m[i][0] + m[j][0]) / 2, (m[i][1] + m[j][1]) / 2]); g.beginPath(); g.arc(p[0], p[1], q * h * z, 0, 7); g.fill(); }
+    const k = g.getImageData(0, 0, N, N).data, xs = [], ys = [];
+    for (let i = 0; i < N * N; i++) if (k[i * 4 + 3] > 200) { xs.push(Math.log((d[i * 4] + 4) / (d[i * 4 + 1] + 4))); ys.push(Math.log((d[i * 4 + 1] + 4) / (d[i * 4 + 2] + 4))); }
+    if (xs.length < 200) return null;
+    const mid = v => [...v].sort((p, q) => p - q)[v.length >> 1], a = mid(xs), b = mid(ys), lim = v => Math.max(-0.2, Math.min(0.2, v));
+    let saa = 1e-4, sbb = 1e-4, sab = 0; xs.forEach((x, i) => { const p = lim(x - a), q = lim(ys[i] - b); saa += p * p / xs.length; sbb += q * q / xs.length; sab += p * q / xs.length; });
+    return { a, b, saa, sbb, sab };
   }
 
   // The line between the light and the shadow side of a face.
@@ -604,7 +778,7 @@
     if (gap < 24) return [];                             // flat light: no clear shadow side
     const found = [];
     for (let p of isoLines(soft, w, n, cut, i => inside[i])) {
-      const len = lengthOf(p); if (len < 0.45 * 180) continue;
+      const len = lengthOf(p); if (len < 0.45 * 180 || dist(p[0], p.at(-1)) < 1e-6) continue;   // no islands
       p = smooth(p, 16);
       found.push({ len, type: "shadow", pts: p.filter((_, i) => i % 3 === 0 || i === p.length - 1).map(q => [x0 + q[0] / z, y0 + q[1] / z]) });
     }
@@ -612,17 +786,11 @@
     return found.filter(l => l.len > longest * 0.6).map(({ type, pts }) => ({ type, pts }));
   }
 
-  // Edge lines that double a face line go; what remains in a face are things like glasses.
-  function clearFaces(lines, list, all = true) {
-    for (const f of list) {
-      if (!f.sure && !all) continue;
-      if (!f.sure) { lines = applyEraser(lines, [{ x: f.x, y: f.y, r: f.near }]); continue; }                              // has its own finer edges
-      const near = f.lines.filter(l => l.type === "contour").flatMap(l => l.pts.filter((_, i) => i % 3 === 0)).map(p => ({ x: p[0], y: p[1], r: f.h * 0.045 }));
-      lines = applyEraser(lines, near).filter(l => {
-        if (!l.pts.every(p => dist(p, [f.x, f.y]) < f.r * 1.2)) return true;
-        let len = 0; for (let i = 1; i < l.pts.length; i++) len += dist(l.pts[i - 1], l.pts[i]);
-        return len > f.h * 0.12;
-      });
+  // Lines that double a face line go.
+  function clearFaces(lines, list) {
+    for (const f of list) if (f.sure) {
+      const near = f.lines.filter(l => l.type === "contour").flatMap(l => l.pts.filter((_, i) => i % 3 === 0)).map(p => ({ x: p[0], y: p[1], r: f.h * 0.04 }));
+      lines = applyEraser(lines, near).filter(l => !l.pts.every(p => dist(p, [f.x, f.y]) < f.r * 1.2) || lengthOf(l.pts) > f.h * 0.1);
     }
     return lines;
   }
@@ -632,7 +800,7 @@
     try {
       const found = await findFaces();
       if (!found || photo !== src) return;
-      faces = found; if (made) combineLines();
+      faces = found; if (made) { analyse(); edges = pickLines(); combineLines(); }
       const n = faces.length, odd = faces.filter(f => !f.sure).length; $("to-faces").disabled = !n;
       $("face-note").textContent = !n ? "No face found. Draw the face lines yourself." : `${n} face${n > 1 ? "s" : ""} found.` + (odd ? ` ${odd === n ? "The angle is" : odd === 1 ? "One is at an angle that's" : odd + " are at an angle that's"} too difficult for exact eyes and mouth: check and finish those yourself.` : "");
     } catch (e) {
@@ -681,8 +849,9 @@
     }
     const p = sum.map((a, i) => a / (wt[i] || 1));
     for (const f of facesOnSheet()) {                    // a closer look at each head, for hats and hair
-      const side = 4 * f.h;
-      await run(f.x - side / 2, f.y - side / 2, side, side, (i, a, px, py) => { const d = dist([px, py], [f.x, f.y]) / f.r; if (d < 1.1) p[i] = Math.max(p[i], a * Math.min(1, (1.1 - d) / 0.2)); });
+      const a = new Float32Array(w * n), fade = new Float32Array(w * n);
+      for (const side of [4 * f.h, 6 * f.h]) await run(f.x - side / 2, f.y - side / 2, side, side, (i, q, px, py) => { a[i] += q / 2; fade[i] = Math.min(1, (1.1 - dist([px, py], [f.x, f.y]) / f.r) / 0.2); });
+      for (let i = 0; i < p.length; i++) if (fade[i] > 0) p[i] = Math.max(p[i], a[i] * fade[i]);
     }
     if (photo !== src || !near(region, onSheet(PAD), 0.001)) return null;
 
@@ -773,14 +942,14 @@
   function printPlan() {                // the picture area cut into pages, at true size
     const s = sheet(), f = frame();
     if ($("printer").value === "same") return { w: s.w, h: s.h, cols: 1, rows: 1, same: true };
-    const [a, b] = $("printer").value.split("x").map(Number);
-    return [[a, b], [b, a]].map(([w, h]) => ({ w, h, cols: Math.ceil(f.w / (w - 2 * EDGE) - 0.001), rows: Math.ceil(f.h / (h - 2 * EDGE) - 0.001) }))
-      .sort((p, q) => p.cols * p.rows - q.cols * q.rows || Math.abs(p.w / p.h - s.w / s.h) - Math.abs(q.w / q.h - s.w / s.h))[0];
+    const papers = $("printer").value === "auto" ? [[210, 297], [297, 420]] : [[210, 297]];
+    return papers.flatMap(([a, b]) => [[a, b], [b, a]]).map(([w, h]) => ({ w, h, cols: Math.ceil(f.w / (w - 2 * EDGE) - 0.001), rows: Math.ceil(f.h / (h - 2 * EDGE) - 0.001) }))
+      .sort((p, q) => p.cols * p.rows - q.cols * q.rows || p.w * p.h - q.w * q.h || Math.abs(p.w / p.h - s.w / s.h) - Math.abs(q.w / q.h - s.w / s.h))[0];
   }
   const sizeName = () => { const o = $("size").selectedOptions[0].text, s = sheet(); return $("size").value === "custom" ? `${s.w} × ${s.h} mm` : o; };
 
   function showAdvice() {
-    const plan = printPlan(), n = plan.cols * plan.rows, on = plan.same ? "the same size" : $("printer").selectedOptions[0].text;
+    const plan = printPlan(), n = plan.cols * plan.rows, on = plan.same ? "the same size" : Math.max(plan.w, plan.h) > 300 ? "A3" : "A4";
     $("print-note").textContent = (n > 1 ? `Your ${sizeName()} tracing sheet comes on ${n} sheets of ${on}, with cutting lines to tape them together.` : `Your ${sizeName()} tracing sheet fits on one sheet${plan.same ? "" : " of " + on}.`) + " Print at 100%, not “fit to page”.";
     const box = $("advice"); box.textContent = "";
     if (!photo || !faces.length) return;
@@ -839,9 +1008,9 @@
     const colour = view === "lines" ? ["#111", "#111"] : ["#d90d0d", "#0a50d8"];
     const stroke = (pts, type) => {
       if (!pts.length) return;
-      c.strokeStyle = colour[type === "shadow" ? 1 : 0];
+      const wide = c.lineWidth; c.strokeStyle = type === "fold" ? view === "lines" ? "#999" : "#e58a8a" : colour[type === "shadow" ? 1 : 0]; if (type === "fold") c.lineWidth = wide * 0.7;
       c.setLineDash(type === "shadow" ? [c.lineWidth * 4, c.lineWidth * 3] : []);
-      c.beginPath(); pts.forEach((p, i) => c[i ? "lineTo" : "moveTo"](tx + p[0] * k, ty + p[1] * k)); c.stroke();
+      c.beginPath(); pts.forEach((p, i) => c[i ? "lineTo" : "moveTo"](tx + p[0] * k, ty + p[1] * k)); c.stroke(); c.lineWidth = wide;
     };
     if (ready && view !== "tones") { visibleAuto.forEach(l => stroke(l.pts, l.type)); own.forEach(l => stroke(curve(l.pts), l.type)); }
     if (ready && view === "tones") { colour[0] = "#999"; outline.forEach(l => stroke(l.pts, l.type)); }
@@ -907,10 +1076,10 @@
     const on = $("use-faces").checked ? faces : [], c = usesCut() ? traceCut() : null;
     const within = lines => c ? applyFilter(lines, c.inside) : lines;
     outline = c ? c.lines : [];
-    autoLines = [...clearFaces(within(edges), on), ...clearFaces(outline, on, false), ...on.flatMap(f => f.sure ? f.lines : within(f.lines))];
+    autoLines = [...clearFaces(within(edges), on), ...clearFaces(outline, on), ...on.flatMap(f => f.lines)];
     visibleAuto = applyEraser(autoLines, erased);
   }
-  const updateLines = () => later("lines", () => { edges = findLines(+$("detail").value); combineLines(); });
+  const updateLines = () => later("lines", () => { edges = pickLines(); combineLines(); });
   const updateTones = () => later("tones", buildTones);
   // First the crop, then the drawing. A drawing stays valid until the crop or the background changes.
   const isReady = () => !!(made && near(made.region, onSheet(), 0.03) && ($("cut").checked ? usesCut() && made.cut === cut.id : !made.cut));
@@ -930,7 +1099,7 @@
     $("busy").hidden = false; $("make").disabled = true;
     setTimeout(() => {
       made = { region: onSheet(), cut: usesCut() ? cut.id : 0, touch };
-      edges = findLines(+$("detail").value); combineLines(); buildTones();
+      analyse(); edges = pickLines(); combineLines(); buildTones();
       $("busy").hidden = true; showStage(); setTool("erase"); render();
     }, 30);
   }
@@ -976,16 +1145,17 @@
       return fade ? doc.embedJpg(await blob(c, "image/jpeg", 0.9)) : doc.embedPng(await blob(c, "image/png"));
     };
     const { degrees } = PDFLib, grey = colour(.45, .45, .45), black = colour(0, 0, 0), plan = printPlan();
-    const lines = (p, area, z, off, c1, c2, only) => {   // area in pt, z = drawing scale, off = mm of the picture left of and above this page
+    const lines = (p, area, z, off, c1, c2, c3, only) => {   // area in pt, z = drawing scale, off = mm of the picture left of and above this page
       const { x, y, width: w, height: h } = area;
       p.pushOperators(pushGraphicsState(), moveTo(x, y), lineTo(x + w, y), lineTo(x + w, y + h), lineTo(x, y + h), closePath(), clip(), endPath());
-      const draw = (pts, shadow) => {
+      const draw = (pts, type) => {
+        const shadow = type === "shadow", fold = type === "fold";
         const d = pts.map((q, i) => `${i ? "L" : "M"}${((tx + q[0] * k - off[0]) * z * PT).toFixed(2)} ${((ty + q[1] * k - off[1]) * z * PT).toFixed(2)}`).join(" ");
-        p.drawSvgPath(d, { x, y: y + h, borderColor: shadow ? c2 : c1, borderWidth: s.w * s.h * z * z < 40000 ? 0.8 : 1.2, borderLineCap: LineCapStyle.Round, ...(shadow ? { borderDashArray: [6, 5] } : {}) });
+        p.drawSvgPath(d, { x, y: y + h, borderColor: shadow ? c2 : fold ? c3 : c1, borderWidth: (s.w * s.h * z * z < 40000 ? 0.8 : 1.2) * (fold ? 0.6 : 1), borderLineCap: LineCapStyle.Round, ...(shadow ? { borderDashArray: [6, 5] } : {}) });
       };
-      if (only) only.forEach(l => draw(l.pts, false));
-      else visibleAuto.forEach(l => draw(l.pts, l.type === "shadow"));
-      if (!only) own.forEach(l => draw(curve(l.pts), l.type === "shadow"));
+      if (only) only.forEach(l => draw(l.pts, l.type));
+      else visibleAuto.forEach(l => draw(l.pts, l.type));
+      if (!only) own.forEach(l => draw(curve(l.pts), l.type));
       p.pushOperators(popGraphicsState());
     };
     const rule = (p, x1, y1, x2, y2, dash) => p.drawLine({ start: { x: x1 * PT, y: y1 * PT }, end: { x: x2 * PT, y: y2 * PT }, thickness: 0.5, color: grey, ...(dash ? { dashArray: [4, 3] } : {}) });
@@ -994,7 +1164,7 @@
       const tw = f.w / plan.cols, th = f.h / plan.rows, ox = (plan.w - tw) / 2, oy = (plan.h - th) / 2, count = plan.cols * plan.rows;
       for (let j = 0; j < plan.rows; j++) for (let i = 0; i < plan.cols; i++) {
         const p = doc.addPage([plan.w * PT, plan.h * PT]), x1 = ox + tw, y1 = oy + th;
-        lines(p, { x: ox * PT, y: oy * PT, width: tw * PT, height: th * PT }, 1, [i * tw, j * th], black, black);
+        lines(p, { x: ox * PT, y: oy * PT, width: tw * PT, height: th * PT }, 1, [i * tw, j * th], black, black, colour(.55, .55, .55));
         rule(p, ox, y1, x1, y1, j > 0); rule(p, ox, oy, x1, oy, j < plan.rows - 1);          // dashed: another sheet joins here
         rule(p, ox, oy, ox, y1, i > 0); rule(p, x1, oy, x1, y1, i < plan.cols - 1);
         if (count === 1 && ox - MARGIN > 3 && oy - MARGIN > 3)                                // corners of the painting paper
@@ -1015,15 +1185,15 @@
       }
     }
     // Reference pages: one sheet of printer paper each, smaller than the painting if they have to be.
-    const [pa, pb] = plan.same ? [s.w, s.h] : $("printer").value.split("x").map(Number).sort((a, b) => f.w > f.h ? b - a : a - b);
+    const [pa, pb] = plan.same ? [s.w, s.h] : [plan.w, plan.h].sort((a, b) => f.w > f.h ? b - a : a - b);
     const z = Math.min(1, (pa - 2 * EDGE) / f.w, (pb - 2 * EDGE - 5) / f.h);
     const reference = caption => {
       const p = doc.addPage([pa * PT, pb * PT]), at = { x: (pa - f.w * z) / 2 * PT, y: ((pb - f.h * z) / 2 + (z < 1 ? 2.5 : 0)) * PT, width: f.w * z * PT, height: f.h * z * PT };
       p.drawText(caption + (z < 0.995 ? ` Shown at ${Math.round(z * 100)}% of the painting.` : ""), { x: at.x, y: (EDGE + 1) * PT, size: Math.min(7.5, pa * PT / 65), font, color: grey });
       return [p, at];
     };
-    if ($("p1").checked) { const [p, at] = reference("Photo with lines. Red: contour. Blue dashed: shadow edge."); p.drawImage(await (usesCut() ? picture(cutPhoto(4000), { x: cut.x, y: cut.y, w: cut.vw, h: cut.vh }, true) : picture(photo, { x: 0, y: 0, w: W, h: H }, true)), at); lines(p, at, z, [0, 0], colour(.85, .05, .05), colour(.04, .31, .85)); }
-    if ($("p3").checked) { const [p, at] = reference("Tones. White: leave the paper. Work from light to dark."); p.drawImage(await picture(tones.canvas, tones, false), at); if (outline.length) lines(p, at, z, [0, 0], grey, grey, outline); }
+    if ($("p1").checked) { const [p, at] = reference("Photo with lines. Red: contour. Thin: folds. Blue dashed: shadow edge."); p.drawImage(await (usesCut() ? picture(cutPhoto(4000), { x: cut.x, y: cut.y, w: cut.vw, h: cut.vh }, true) : picture(photo, { x: 0, y: 0, w: W, h: H }, true)), at); lines(p, at, z, [0, 0], colour(.85, .05, .05), colour(.04, .31, .85), colour(.9, .54, .54)); }
+    if ($("p3").checked) { const [p, at] = reference("Tones. White: leave the paper. Work from light to dark."); p.drawImage(await picture(tones.canvas, tones, false), at); if (outline.length) lines(p, at, z, [0, 0], grey, grey, grey, outline); }
     return doc.save();
   }
 
@@ -1035,7 +1205,7 @@
     const b = $("download"); b.disabled = true; b.textContent = "Making PDF…";
     try {
       clampPhoto();
-      if (pending.size) { Object.values(timers).forEach(clearTimeout); pending.clear(); $("busy").hidden = true; edges = findLines(+$("detail").value); combineLines(); buildTones(); }
+      if (pending.size) { Object.values(timers).forEach(clearTimeout); pending.clear(); $("busy").hidden = true; analyse(); edges = pickLines(); combineLines(); buildTones(); }
       const url = URL.createObjectURL(new Blob([await makePdf()], { type: "application/pdf" }));
       const a = document.createElement("a"), s = sheet(), o = sizeName();
       a.href = url; a.download = `tracing-sheet-${/^A\d$/.test(o) ? o : s.w + "x" + s.h + "mm"}.pdf`;
@@ -1154,7 +1324,7 @@
   });
   $("cut").addEventListener("change", () => { $("cut-note").textContent = ""; updateCut(); redraw(); });
   $("make").addEventListener("click", make);
-  $("detail").addEventListener("input", updateLines);
+  ["body", "detail"].forEach(i => $(i).addEventListener("input", updateLines));
   $("levels").addEventListener("change", () => { setView("tones"); updateTones(); });
   $("simplify").addEventListener("input", () => { setView("tones"); updateTones(); });
   $("file").addEventListener("change", e => load(e.target.files[0]));
