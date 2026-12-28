@@ -114,6 +114,9 @@
         <div class="form-check"><input class="form-check-input" type="checkbox" id="p2" checked><label class="form-check-label" for="p2">Tracing sheet, at painting size</label></div>
         <div class="form-check"><input class="form-check-input" type="checkbox" id="p1" checked><label class="form-check-label" for="p1">Photo with lines, for reference</label></div>
         <div class="form-check"><input class="form-check-input" type="checkbox" id="p3" checked><label class="form-check-label" for="p3">Tones, for reference</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="p4" checked><label class="form-check-label" for="p4">Details, enlarged 2×</label></div>
+        <div class="form-check ms-4"><input class="form-check-input" type="checkbox" id="detail-lines"><label class="form-check-label" for="detail-lines">Draw the lines on them too</label></div>
+        <div id="detail-note" class="form-text mt-0"></div>
       </div>
     </div>
 
@@ -131,6 +134,12 @@
           <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="contour" data-ready hidden>Draw line</button>
           <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="shadow" data-ready hidden>Draw shadow edge</button>
           <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="erase" data-ready hidden>Eraser</button>
+          <button type="button" class="btn btn-outline-secondary btn-tool" data-tool="detail" data-ready hidden>Detail square</button>
+        </div>
+        <div id="square" class="btn-group btn-group-sm" role="group" aria-label="Selected square" hidden>
+          <button type="button" id="smaller" class="btn btn-outline-secondary">Smaller</button>
+          <button type="button" id="larger" class="btn btn-outline-secondary">Larger</button>
+          <button type="button" id="remove" class="btn btn-outline-secondary" title="Delete">Remove</button>
         </div>
         <div class="btn-group btn-group-sm">
           <button type="button" id="undo" class="btn btn-outline-secondary" title="Ctrl/Cmd+Z">Undo</button>
@@ -166,11 +175,13 @@
   const TONE_PX = 1600;   // long side of the tone map, px
   const MARGIN = 10;      // white border on the sheet, mm
   const PHOTO_FADE = 0.45;
+  const SQUARE = "#a15a19";
   const EDGE = 5;         // strip along the paper edge that printers can't reach, mm
   // Rule of thumb: height of a face from chin to hairline, in mm. An eye is about 1/8 of that wide,
   // so 7 mm at 55 mm and 4 mm at 35 mm.
   const FACE_GOOD = 55, FACE_LOOSE = 35;
   const SIZES = [["A5", 148, 210], ["A4", 210, 297], ["A3", 297, 420], ["A2", 420, 594]];
+  const ZOOM = 2;         // how much larger than the painting the detail page shows things
   const PAD = 0.04;       // analyse a little more than the sheet shows, so small shifts need no new run
   const GHOST = 0.18;     // how much of a removed background shows while choosing the crop
   // MediaPipe selfie segmentation. From a downloaded copy of this page it comes from the website.
@@ -189,6 +200,8 @@
   let own = [];                         // drawn by hand: {type, pts}
   let erased = [];                      // eraser dabs {x, y, r}
   let draft = null;                     // line being drawn
+  let details = [];                     // squares for the detail page {x, y, half}: centre and half the side, in photo px
+  let picked = -1;                      // the square that is selected
   let made = null;                      // {region, cut}: what the current drawing was made from
   let cut = null;                       // {base, canvas, x, y, vw, vh, id}: the photo without background, as an alpha mask
   let touch = [];                       // brush dabs on that mask {x, y, r, keep}
@@ -980,6 +993,46 @@
     add("div", out ? "A head runs off the sheet. Zoom out or move the photo." : tight ? "Very little room above a head. Move the photo down or zoom out." : big * k < f.h * 0.15 ? "The faces take up little of the sheet. Zoom in for a stronger portrait." : "The heads fit well on the sheet.", box, "mt-1");
   }
 
+  // ---------------------------------------------------------------- detail squares
+  let side = 0;                         // side of a new square, mm on the painting; the last size you chose
+  const longest = () => { const p = printPlan(); return (Math.min(p.w, p.h) - 2 * EDGE - 14) / ZOOM; };      // what still fits on a page when enlarged
+  // The squares with their middle on the sheet, numbered in the order you made them.
+  const onPaper = () => { const v = onSheet(); return details.map((d, i) => ({ ...d, i })).filter(d => d.x > v.x && d.y > v.y && d.x < v.x + v.vw && d.y < v.y + v.vh).map((d, n) => ({ ...d, n: n + 1 })); };
+  function fitSquare({ x, y, half }) {  // not too small, not too large, and inside the picture
+    const v = onSheet(), k = scale(), h = Math.max(4 / k, Math.min(half, longest() / 2 / k, v.vw / 2, v.vh / 2));
+    return { x: Math.min(v.x + v.vw - h, Math.max(v.x + h, x)), y: Math.min(v.y + v.vh - h, Math.max(v.y + h, y)), half: h };
+  }
+  function setSquare(i, d) { details = details.map((o, j) => j === i ? fitSquare(d) : o); side = 2 * details[i].half * scale(); redraw(); }
+  // What is under the pointer: a corner, the inside of a square, or nothing. The selected square goes first.
+  function squareAt(p, reach) {
+    const all = onPaper().sort((a, b) => (b.i === picked) - (a.i === picked) || a.half - b.half), t = reach * sheet().w / paper.clientWidth / scale();
+    for (const d of all) for (const [a, b] of [[-1, -1], [1, 1], [-1, 1], [1, -1]]) if (Math.abs(p[0] - d.x - a * d.half) < t && Math.abs(p[1] - d.y - b * d.half) < t) return { i: d.i, corner: a * b > 0 ? "nwse-resize" : "nesw-resize" };
+    const d = all.find(d => Math.abs(p[0] - d.x) < d.half && Math.abs(p[1] - d.y) < d.half);
+    return d ? { i: d.i } : null;
+  }
+  function pressSquare(p, reach, always) {   // returns what dragging will do; always = make a new one, also inside another
+    const hit = always ? null : squareAt(p, reach);
+    if (hit) { picked = hit.i; showSquares(); return { ...hit, from: details[hit.i], at: p }; }
+    remember(); side = side || frame().w * 0.16;
+    details = [...details, fitSquare({ x: p[0], y: p[1], half: side / 2 / scale() })]; picked = details.length - 1; showSquares();
+    return { i: picked, fresh: true, from: { ...details[picked], x: p[0], y: p[1] }, at: p, moved: true };
+  }
+  function dragSquare(d, p) {
+    const far = Math.max(Math.abs(p[0] - d.at[0]), Math.abs(p[1] - d.at[1])) * scale() * paper.clientWidth / sheet().w;
+    if (!d.on && far < (d.fresh ? 8 : 3)) return;        // a click, not a drag
+    d.on = true; if (!d.moved) { remember(); d.moved = true; }
+    if (d.corner || d.fresh) setSquare(d.i, { ...d.from, half: Math.max(Math.abs(p[0] - d.from.x), Math.abs(p[1] - d.from.y)) });
+    else setSquare(d.i, { ...d.from, x: d.from.x + p[0] - d.at[0], y: d.from.y + p[1] - d.at[1] });
+  }
+  function resizeSquare(f) { if (picked < 0) return; remember(); setSquare(picked, { ...details[picked], half: details[picked].half * f }); }
+  function removeSquare() { if (picked < 0) return; remember(); details = details.filter((_, i) => i !== picked); picked = -1; showSquares(); redraw(); }
+  function showSquares() {
+    $("square").hidden = tool !== "detail" || picked < 0;
+    if (!photo) return;
+    const n = onPaper().length, dpi = 25.4 / (scale() * ZOOM);
+    $("detail-note").textContent = !n ? "Choose Detail square and click the spots you want to see larger." : `${n} square${n > 1 ? "s" : ""}.` + (dpi < 60 ? " This photo has few pixels for this size, so the details will look soft. Use the original file from your phone or camera if you can." : "");
+  }
+
   // ---------------------------------------------------------------- drawing on screen
   function render() {
     if (!photo) return;
@@ -1023,7 +1076,18 @@
       c.setLineDash([]); c.strokeStyle = "#333"; c.lineWidth = 1 / css;
       c.beginPath(); c.arc(tx + hover[0] * k, ty + hover[1] * k, BRUSH[tool] / css, 0, 7); c.stroke();
     }
-    c.restore(); c.setTransform(1, 0, 0, 1, 0, 0);
+    c.restore();
+    if (ready && (tool === "detail" || view === "photo")) {
+      const u = 1 / css; c.textAlign = "center"; c.textBaseline = "middle"; c.font = `600 ${12 * u}px sans-serif`;
+      for (const d of onPaper()) {
+        const x = tx + (d.x - d.half) * k, y = ty + (d.y - d.half) * k, w = 2 * d.half * k, on = tool === "detail" && d.i === picked;
+        c.setLineDash([]); c.lineJoin = "miter";
+        c.strokeStyle = "#fff"; c.lineWidth = 4 * u; c.strokeRect(x, y, w, w); c.strokeStyle = SQUARE; c.lineWidth = (on ? 2.5 : 1.5) * u; c.strokeRect(x, y, w, w);
+        c.fillStyle = SQUARE; c.fillRect(x, y, 18 * u, 18 * u); c.fillStyle = "#fff"; c.fillText(d.n, x + 9 * u, y + 9.5 * u);
+        if (on) for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { c.beginPath(); c.arc(x + a * w, y + b * w, 5.5 * u, 0, 7); c.fillStyle = "#fff"; c.fill(); c.lineWidth = 2 * u; c.stroke(); }
+      }
+    }
+    c.setTransform(1, 0, 0, 1, 0, 0);
     $("finish").hidden = !draft;
   }
   const BRUSH = { erase: 12, keep: 16, drop: 16 };       // radius on screen, px
@@ -1045,11 +1109,11 @@
     }
     return out;
   }
-  function remember() { history.push({ own, erased, touch }); if (history.length > 200) history.shift(); }
+  function remember() { history.push({ own, erased, touch, details }); if (history.length > 200) history.shift(); }
   function undo() {
     if (draft) { draft.pts.pop(); if (!draft.pts.length) draft = null; return redraw(); }
     const h = history.pop(); if (!h) return;
-    own = h.own; erased = h.erased; visibleAuto = applyEraser(autoLines, erased);
+    own = h.own; erased = h.erased; details = h.details; picked = -1; showSquares(); visibleAuto = applyEraser(autoLines, erased);
     if (touch !== h.touch) { touch = h.touch; applyTouch(); if (made && h.touch === made.touch && cut) made.cut = cut.id; showStage(); }
     redraw();
   }
@@ -1090,8 +1154,9 @@
     document.querySelectorAll('[data-tool="keep"], [data-tool="drop"]').forEach(e => e.hidden = !usesCut());
     $("make").hidden = ready; $("download").hidden = !ready; $("make").textContent = made ? "Update drawing" : "Make drawing";
     $("make").disabled = !photo || !!($("cut").checked && !usesCut());
-    if (!ready) { if (view !== "photo") setView("photo"); if (["contour", "shadow", "erase"].includes(tool)) setTool("move"); }
+    if (!ready) { if (view !== "photo") setView("photo"); if (["contour", "shadow", "erase", "detail"].includes(tool)) setTool("move"); }
     if (["keep", "drop"].includes(tool) && !usesCut()) setTool("move");
+    showSquares();
     if (ready !== wasReady) { wasReady = ready; setHint(); requestAnimationFrame(render); }
   }
   function make() {
@@ -1117,7 +1182,7 @@
       photo = img;
       W = img.naturalWidth; H = img.naturalHeight; tones = null;
       made = cut = null; touch = []; outline = []; $("cut").checked = $("to-faces").checked = false; $("to-faces").disabled = true; $("cut").disabled = false; $("cut-note").textContent = "";
-      own = []; erased = []; history = []; draft = null; edges = []; faces = []; autoLines = visibleAuto = []; viewZoom = 1;
+      own = []; erased = []; history = []; draft = null; details = []; picked = -1; showSquares(); edges = []; faces = []; autoLines = visibleAuto = []; viewZoom = 1;
       $("zoom").value = 0;
       if ($("size").value !== "custom") $("orientation").value = W > H ? "landscape" : "portrait";
       centrePhoto();
@@ -1144,7 +1209,7 @@
       if (fade) { x.fillStyle = `rgba(255,255,255,${PHOTO_FADE})`; x.fillRect(0, 0, c.width, c.height); }
       return fade ? doc.embedJpg(await blob(c, "image/jpeg", 0.9)) : doc.embedPng(await blob(c, "image/png"));
     };
-    const { degrees } = PDFLib, grey = colour(.45, .45, .45), black = colour(0, 0, 0), plan = printPlan();
+    const { degrees } = PDFLib, grey = colour(.45, .45, .45), brown = colour(.63, .35, .1), bold = await doc.embedFont(StandardFonts.HelveticaBold), black = colour(0, 0, 0), plan = printPlan();
     const lines = (p, area, z, off, c1, c2, c3, only) => {   // area in pt, z = drawing scale, off = mm of the picture left of and above this page
       const { x, y, width: w, height: h } = area;
       p.pushOperators(pushGraphicsState(), moveTo(x, y), lineTo(x + w, y), lineTo(x + w, y + h), lineTo(x, y + h), closePath(), clip(), endPath());
@@ -1192,14 +1257,51 @@
       p.drawText(caption + (z < 0.995 ? ` Shown at ${Math.round(z * 100)}% of the painting.` : ""), { x: at.x, y: (EDGE + 1) * PT, size: Math.min(7.5, pa * PT / 65), font, color: grey });
       return [p, at];
     };
-    if ($("p1").checked) { const [p, at] = reference("Photo with lines. Red: contour. Thin: folds. Blue dashed: shadow edge."); p.drawImage(await (usesCut() ? picture(cutPhoto(4000), { x: cut.x, y: cut.y, w: cut.vw, h: cut.vh }, true) : picture(photo, { x: 0, y: 0, w: W, h: H }, true)), at); lines(p, at, z, [0, 0], colour(.85, .05, .05), colour(.04, .31, .85), colour(.9, .54, .54)); }
+    if ($("p1").checked) { const [p, at] = reference("Photo with lines. Red: contour. Thin: folds. Blue dashed: shadow edge."); p.drawImage(await (usesCut() ? picture(cutPhoto(4000), { x: cut.x, y: cut.y, w: cut.vw, h: cut.vh }, true) : picture(photo, { x: 0, y: 0, w: W, h: H }, true)), at); lines(p, at, z, [0, 0], colour(.85, .05, .05), colour(.04, .31, .85), colour(.9, .54, .54));
+      for (const d of $("p4").checked ? onPaper() : []) {  // where the details are
+        const w = 2 * d.half * k * z * PT, x = at.x + (tx + (d.x - d.half) * k) * z * PT, y = at.y + at.height - (ty + (d.y - d.half) * k) * z * PT - w, t = String(d.n);
+        p.drawRectangle({ x, y, width: w, height: w, borderColor: brown, borderWidth: 1 }); p.drawRectangle({ x, y: y + w - 11, width: 11, height: 11, color: brown });
+        p.drawText(t, { x: x + 5.5 - bold.widthOfTextAtSize(t, 8) / 2, y: y + w - 8.3, size: 8, font: bold, color: colour(1, 1, 1) });
+      }
+    }
     if ($("p3").checked) { const [p, at] = reference("Tones. White: leave the paper. Work from light to dark."); p.drawImage(await picture(tones.canvas, tones, false), at); if (outline.length) lines(p, at, z, [0, 0], grey, grey, grey, outline); }
+
+    const spots = $("p4").checked ? onPaper() : [];
+    if (spots.length) {
+      const LABEL = 6, GAP = 6, FOOT = 6, most = longest() * ZOOM;
+      const items = spots.map(d => { const mm = 2 * d.half * k, zoom = Math.min(ZOOM, most / mm); return { d, zoom, w: mm * zoom }; });
+      const pack = (pw, ph) => {                           // left to right, then the next row, then the next page
+        const out = [[]]; let x = 0, y = 0, row = 0;
+        for (const it of items) {
+          if (x && x + it.w > pw - 2 * EDGE - 2) { x = 0; y += row + GAP; row = 0; }
+          if (y && y + LABEL + it.w > ph - 2 * EDGE - FOOT) { out.push([]); x = y = row = 0; }
+          out.at(-1).push({ ...it, x: EDGE + 1 + x, y: ph - EDGE - y - LABEL - it.w }); x += it.w + GAP; row = Math.max(row, LABEL + it.w);
+        }
+        return { pw, ph, out };
+      };
+      const { pw, ph, out } = [pack(pa, pb), pack(pb, pa)].sort((a, b) => a.out.length - b.out.length)[0];
+      const src = usesCut() ? cutPhoto(Math.min(6000, Math.max(cut.vw, cut.vh))) : photo, at = usesCut() ? { x: cut.x, y: cut.y, w: cut.vw, h: cut.vh } : { x: 0, y: 0, w: W, h: H };
+      for (const list of out) {
+        const p = doc.addPage([pw * PT, ph * PT]);
+        p.drawText(`Details at ${ZOOM}x the painting size.` + ($("p1").checked ? " The numbers are on the photo page." : ""), { x: (EDGE + 1) * PT, y: (EDGE + 1) * PT, size: 7.5, font, color: grey });
+        for (const { d, zoom, w, x, y } of list) {
+          const px = Math.round(Math.min(300, Math.max(150, 2 * d.half / w * 25.4)) / 25.4 * w), q = px / (2 * d.half), c = document.createElement("canvas"); c.width = c.height = px;
+          const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, px, px); g.imageSmoothingQuality = "high";
+          g.drawImage(src, (at.x - d.x + d.half) * q, (at.y - d.y + d.half) * q, at.w * q, at.h * q);
+          const area = { x: x * PT, y: y * PT, width: w * PT, height: w * PT };
+          p.drawImage(await doc.embedJpg(await blob(c, "image/jpeg", 0.92)), area);
+          if ($("detail-lines").checked) lines(p, area, zoom, [tx + (d.x - d.half) * k, ty + (d.y - d.half) * k], colour(.85, .05, .05), colour(.04, .31, .85), colour(.9, .54, .54));
+          p.drawRectangle({ ...area, borderColor: grey, borderWidth: 0.5 });
+          p.drawText(`${d.n}` + (zoom < ZOOM * 0.995 ? `  (${zoom.toFixed(1)}x)` : ""), { x: x * PT, y: (y + w + 1.5) * PT, size: 11, font: bold, color: brown });
+        }
+      }
+    }
     return doc.save();
   }
 
   $("download").addEventListener("click", async () => {
     say("");
-    if (!["p1", "p2", "p3"].some(i => $(i).checked)) return say("Tick at least one page for the PDF.");
+    if (!["p1", "p2", "p3"].some(i => $(i).checked) && !($("p4").checked && onPaper().length)) return say($("p4").checked ? "There are no detail squares yet. Add one, or tick another page." : "Tick at least one page for the PDF.");
     if (!window.PDFLib) return say("The PDF library did not load. Check your connection and reload the page.");
     finishDraft();
     const b = $("download"); b.disabled = true; b.textContent = "Making PDF…";
@@ -1221,7 +1323,8 @@
     drop: "Drag over parts that should go.",
     contour: "Click point by point along the shape. Enter or double-click finishes the line, Esc cancels it.",
     shadow: "Click along the edge between light and shadow. Enter or double-click finishes the line, Esc cancels it.",
-    erase: "Drag over lines you don't need. Zoom in for a finer eraser."
+    erase: "Drag over lines you don't need. Zoom in for a finer eraser.",
+    detail: "Click a spot to put a square around it. Drag the square to move it, or a corner to change its size."
   };
   function setHint() {
     $("hint").textContent = !photo ? "" : HINTS[tool] + (tool === "move" ? isReady() ? " A new crop needs a new drawing." : " Happy with the crop? Then make the drawing." : "");
@@ -1232,6 +1335,7 @@
     paper.style.cursor = { move: "grab", erase: "none", keep: "none", drop: "none" }[t] || "crosshair";
     document.querySelectorAll("[data-tool]").forEach(b => { b.classList.toggle("active", b.dataset.tool === t); b.setAttribute("aria-pressed", b.dataset.tool === t); });
     if (t !== "move" && view === "tones") setView("photo");
+    showSquares();
     redraw();
   }
   function setView(v) {
@@ -1256,6 +1360,7 @@
     if (e.button) return;
     paper.setPointerCapture(e.pointerId); const p = point(e);
     if (tool === "move") { drag = { x: e.clientX, y: e.clientY, tx, ty }; paper.style.cursor = "grabbing"; }
+    else if (tool === "detail") { drag = pressSquare(p, e.pointerType === "mouse" ? 9 : 20, e.shiftKey); redraw(); }
     else if (BRUSH[tool]) { remember(); drag = {}; hover = p; brushAt(p); redraw(); }
     else {
       draft = draft || { type: tool, pts: [] };
@@ -1271,6 +1376,10 @@
       tx = drag.tx + (e.clientX - drag.x) * m; ty = drag.ty + (e.clientY - drag.y) * m; clampPhoto(); return redraw();
     }
     if (tool === "move") return;
+    if (tool === "detail") {
+      const p = point(e); if (drag) return dragSquare(drag, p);
+      const hit = squareAt(p, 9); paper.style.cursor = hit ? hit.corner || "move" : "crosshair"; return;
+    }
     hover = point(e); if (drag) brushAt(hover); redraw();
   });
   const release = () => { if (drag && tool === "move") { paper.style.cursor = "grab"; if (drag.tx !== tx || drag.ty !== ty) { $("to-faces").checked = false; reframed(); } } drag = null; };
@@ -1281,9 +1390,13 @@
 
   $("undo").addEventListener("click", undo);
   $("finish").addEventListener("click", finishDraft);
+  $("smaller").addEventListener("click", () => resizeSquare(1 / 1.15));
+  $("larger").addEventListener("click", () => resizeSquare(1.15));
+  $("remove").addEventListener("click", removeSquare);
   document.addEventListener("keydown", e => {
     if (e.key.toLowerCase() === "z" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undo(); }
-    if (e.key === "Escape") { draft = null; redraw(); }
+    if (e.key === "Escape") { draft = null; picked = -1; showSquares(); redraw(); }
+    if ((e.key === "Delete" || e.key === "Backspace") && tool === "detail" && picked >= 0 && !e.target.matches("select, [type=number]")) { e.preventDefault(); removeSquare(); }
     if (e.key === "Enter" && draft) { e.preventDefault(); finishDraft(); }
   });
 

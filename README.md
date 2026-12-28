@@ -7,7 +7,8 @@ Maakt van een foto een PDF om over te trekken: een lijntekening op ware grootte,
 1. **Foto:** kies een foto. De pagina zoekt meteen de gezichten, want die zijn nodig om erop te kunnen inzoomen.
 2. **Uitsnede:** kies het formaat van je schilderij, zoom in op de gezichten en haal eventueel de achtergrond weg. Klopt de achtergrond niet helemaal, dan werk je hem bij met "Bring back" en "Cut away".
 3. **Tekening:** pas na "Make drawing" worden lijnen en toonwaarden gemaakt, alleen van wat er op het vel staat. Daarna kun je lijnen weggummen of bijtekenen.
-4. **PDF:** tot en met A3 komt de tekening op een vel, op A4 of A3. Alleen grotere tekeningen worden verdeeld. Print altijd op 100%.
+4. **Details:** klik met "Detail square" op een plek om er een vierkant omheen te zetten. Slepen verplaatst het, een hoek maakt het groter of kleiner, en Shift+klik zet een vierkant binnen een ander. Deze stukken komen op 2x het formaat van je schilderij op een eigen pagina.
+5. **PDF:** tot en met A3 komt de tekening op een vel, op A4 of A3. Alleen grotere tekeningen worden verdeeld. Print altijd op 100%.
 
 - **Advies:** de pagina meet de gezichten en laat per formaat zien of ze groot genoeg zijn om te schilderen. De grenzen zijn vuistregels, zie `FACE_GOOD` en `FACE_LOOSE` in de code.
 - **Lijnen:** elke lijn krijgt een rang.
